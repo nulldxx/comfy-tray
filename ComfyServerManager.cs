@@ -58,6 +58,18 @@ internal sealed class ComfyServerManager : IDisposable
     public ComfyState State { get; private set; } = ComfyState.Stopped;
 
     /// <summary>
+    /// PID of the running server, or null when stopped. Captured at launch rather than read from
+    /// the <see cref="Process"/> on demand, so a status query can never race its disposal.
+    /// </summary>
+    public int? ProcessId { get; private set; }
+
+    /// <summary>When the running server was launched, or null when stopped.</summary>
+    public DateTimeOffset? StartedUtc { get; private set; }
+
+    /// <summary>The port the running server is listening on, or null when stopped.</summary>
+    public int? ListenPort => State == ComfyState.Running ? _port : null;
+
+    /// <summary>
     /// The user's hook commands, run before the server starts and after it stops (including
     /// after an unexpected exit). Owned by the UI, which replaces the values when the
     /// configuration dialog is saved; null means no hooks are configured.
@@ -193,10 +205,15 @@ internal sealed class ComfyServerManager : IDisposable
             process.BeginErrorReadLine();
 
             _process = process;
-            SetStateLocked(ComfyState.Running);
-
             _config = effective;
             _port = effective.Port;
+            ProcessId = process.Id;
+            StartedUtc = DateTimeOffset.UtcNow;
+
+            // After the run details, so a StateChanged subscriber that immediately asks for status
+            // sees a complete picture rather than a running server with no PID.
+            SetStateLocked(ComfyState.Running);
+
             _purgeEnabled = effective.PurgeOutputsAndHistory;
             if (_purgeEnabled)
             {
@@ -680,6 +697,15 @@ internal sealed class ComfyServerManager : IDisposable
         }
 
         State = newState;
+
+        // Both the ordinary Stop and the unexpected-exit path come through here, so clearing the
+        // run details once covers them both.
+        if (newState == ComfyState.Stopped)
+        {
+            ProcessId = null;
+            StartedUtc = null;
+        }
+
         StateChanged?.Invoke(this, newState);
     }
 

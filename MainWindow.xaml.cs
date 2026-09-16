@@ -9,7 +9,7 @@ namespace ComfyTray;
 
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Instantiated by WPF XAML framework")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:TypesThatOwnDisposableFieldsShouldBeDisposable", Justification = "WPF Window lifetime is framework-managed; the server is disposed on Exit.")]
-internal sealed partial class MainWindow : Window
+internal sealed partial class MainWindow : Window, IApiActions
 {
     private static readonly BitmapImage RedIcon =
         new(new Uri("pack://application:,,,/icons/red.ico"));
@@ -21,6 +21,7 @@ internal sealed partial class MainWindow : Window
     private readonly HookSettings _hooks = HookSettings.Load();
     private readonly ComfyServerManager _server = new();
     private GuardClient? _guard;
+    private ApiServer? _api;
     private LogWindow? _logWindow;
 
     /// <summary>
@@ -47,6 +48,8 @@ internal sealed partial class MainWindow : Window
         _server.StateChanged += OnServerStateChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         UpdateForState(_server.State);
+
+        StartApi();
 
         if (loadError != null)
         {
@@ -287,6 +290,90 @@ internal sealed partial class MainWindow : Window
         _logWindow.Show();
     }
 
+    /// <summary>
+    /// Brings the REST API up, unless the config has it switched off. Its address is logged rather
+    /// than shown, since there is no configuration UI for it to appear in.
+    /// </summary>
+    private void StartApi()
+    {
+        if (!_config.ApiEnabled)
+        {
+            return;
+        }
+
+        var api = new ApiServer(_config.ApiHost, _config.ApiPort, this, _server.AppendExternalLog);
+        if (!api.Start())
+        {
+            api.Dispose();
+            return;
+        }
+
+        _api = api;
+        _server.AppendExternalLog($"[comfy-tray] REST API listening on {api.Url}");
+    }
+
+    // The REST API drives the same code the menu items do, so an HTTP start is indistinguishable
+    // from a click: the icon turns green, the menu items re-enable, and the hooks run. Each call
+    // arrives on an API worker thread and is marshalled onto the UI thread here. That cannot
+    // deadlock — the UI thread never blocks waiting on the API, and ApiServer.Dispose does not
+    // join its workers.
+
+    ApiStatus IApiActions.Start()
+    {
+        InvalidOperationException? failure = null;
+
+        var status = Dispatcher.Invoke(() =>
+        {
+            if (_server.IsRunning)
+            {
+                return Snapshot(changed: false);
+            }
+
+            _stoppedByUserSwitch = false;
+            try
+            {
+                _server.Start(_config);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // A modal message box, as Start_Click shows, would hang an unattended HTTP caller.
+                failure = ex;
+                return Snapshot(changed: false);
+            }
+
+            return Snapshot(changed: true);
+        });
+
+        // Rethrown here rather than left to cross the dispatcher boundary, so ApiRoutes reliably
+        // sees the exception type it turns into a 500 carrying the message.
+        return failure is null ? status : throw failure;
+    }
+
+    ApiStatus IApiActions.Stop() => Dispatcher.Invoke(() =>
+    {
+        if (!_server.IsRunning)
+        {
+            return Snapshot(changed: false);
+        }
+
+        _stoppedByUserSwitch = false;
+        _server.Stop();
+        return Snapshot(changed: true);
+    });
+
+    ApiStatus IApiActions.Status() => Dispatcher.Invoke(() => Snapshot(changed: false));
+
+    private ApiStatus Snapshot(bool changed) => new()
+    {
+        Running = _server.IsRunning,
+        Pid = _server.ProcessId,
+        Port = _server.ListenPort,
+        UptimeSeconds = _server.StartedUtc is { } started
+            ? Math.Round((DateTimeOffset.UtcNow - started).TotalSeconds, 1)
+            : null,
+        Changed = changed,
+    };
+
     private void OnServerStateChanged(object? sender, ComfyState state) =>
         Dispatcher.BeginInvoke(() => UpdateForState(state));
 
@@ -309,6 +396,13 @@ internal sealed partial class MainWindow : Window
                 $"ComfyUI Tray v{version}\n\n" +
                 "Runs the ComfyUI server headless in the background.\n\n" +
                 $"Config: {ComfyConfig.ConfigPath}\n\n" +
+                (_api is null
+                    ? "REST API: off (set \"apiEnabled\" in the config file to turn it on).\n\n"
+                    : $"REST API: {_api.Url} — /api/status, /api/start, /api/stop.\n" +
+                      "Reaching it from another machine needs an inbound firewall rule, which this " +
+                      "per-user install cannot add. From an elevated prompt:\n\n" +
+                      "netsh advfirewall firewall add rule name=\"ComfyTray API\" dir=in " +
+                      "action=allow program=\"%LocalAppData%\\Programs\\ComfyTray\\ComfyTray.exe\" enable=yes\n\n") +
                 "Firewall enforcement uses the ComfyTray Guard service, which removes its rules " +
                 "when ComfyUI stops. If rules are ever left behind — after a crash, say — clear " +
                 "them from an elevated prompt with:\n\n" +
@@ -322,6 +416,11 @@ internal sealed partial class MainWindow : Window
     {
         // SystemEvents holds a static event; unsubscribe so the window isn't leaked.
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+
+        // Before the server goes down, so a request arriving mid-shutdown cannot restart it.
+        _api?.Dispose();
+        _api = null;
+
         _server.Stop();
 
         // After Stop, which has already ended the session cleanly. This is the backstop for the

@@ -95,6 +95,21 @@ internal sealed class ComfyConfig
     public bool RequireFirewallGuard { get; set; }
 
     /// <summary>
+    /// When true (the default), a small REST API is served so ComfyUI can be started, stopped and
+    /// queried without reaching the tray menu. See <see cref="ApiRoutes"/> for the endpoints.
+    /// </summary>
+    public bool ApiEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Address the REST API binds to. Defaults to all interfaces so the tray can be driven from
+    /// elsewhere on the LAN; set it to <c>127.0.0.1</c> to keep it on this machine.
+    /// </summary>
+    public string ApiHost { get; set; } = "0.0.0.0";
+
+    /// <summary>Port for the REST API. Distinct from <see cref="Port"/>, which is ComfyUI's own.</summary>
+    public int ApiPort { get; set; } = 8765;
+
+    /// <summary>
     /// The effective outbound policy, derived from the two flags above. Not persisted — the
     /// flags are the stored state, this is how the rest of the code reads them.
     /// </summary>
@@ -140,6 +155,9 @@ internal sealed class ComfyConfig
         BlockOutboundNetwork = other.BlockOutboundNetwork;
         EnforceWithFirewall = other.EnforceWithFirewall;
         RequireFirewallGuard = other.RequireFirewallGuard;
+        ApiEnabled = other.ApiEnabled;
+        ApiHost = other.ApiHost;
+        ApiPort = other.ApiPort;
         ExtraArguments = other.ExtraArguments;
     }
 

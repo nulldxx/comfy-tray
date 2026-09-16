@@ -12,7 +12,9 @@
     Threading / Text.Json / Diagnostics, so we compile the sources directly into the test
     assembly instead. (ComfyConfig references ComfyDiscovery, so both are included.)
     HookSettings is deliberately absent: its registry access is Windows-only. NetworkIsolation
-    is included both to test it and so ComfyConfig's cref to it resolves here.
+    is included both to test it and so ComfyConfig's cref to it resolves here. The REST API
+    (ApiRoutes/ApiServer) is deliberately socket-only, with no Windows APIs, so it is tested here
+    too — including end to end over a loopback socket.
   -->
   <ItemGroup>
     <Compile Include="..\OutputWatcher.cs" Link="OutputWatcher.cs" />
@@ -21,6 +23,8 @@
     <Compile Include="..\HookCommand.cs" Link="HookCommand.cs" />
     <Compile Include="..\Base64Text.cs" Link="Base64Text.cs" />
     <Compile Include="..\NetworkIsolation.cs" Link="NetworkIsolation.cs" />
+    <Compile Include="..\ApiRoutes.cs" Link="ApiRoutes.cs" />
+    <Compile Include="..\ApiServer.cs" Link="ApiServer.cs" />
   </ItemGroup>
 
   <!--
