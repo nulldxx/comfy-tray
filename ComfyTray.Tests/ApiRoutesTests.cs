@@ -13,7 +13,7 @@ namespace ComfyTray.Tests;
 public class ApiRoutesTests
 {
     private static JsonElement Body(ApiResponse response) =>
-        JsonDocument.Parse(response.Body).RootElement;
+        JsonElement.Parse(response.Body);
 
     [Fact]
     public void Status_ReportsStoppedWithoutRunDetails()
