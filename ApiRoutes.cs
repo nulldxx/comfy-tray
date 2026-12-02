@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace ComfyTray;
 
 /// <summary>
-/// The ComfyUI server as the REST API reports it. <see cref="Pid"/>, <see cref="Port"/> and
+/// A managed service (ComfyUI or Ollama) as the REST API reports it. <see cref="Pid"/>, <see cref="Port"/> and
 /// <see cref="UptimeSeconds"/> are null while the server is stopped.
 /// </summary>
 internal sealed record ApiStatus
@@ -17,7 +17,10 @@ internal sealed record ApiStatus
 
     public int? Pid { get; init; }
 
-    /// <summary>ComfyUI's own listening port — not the port this API is served on.</summary>
+    /// <summary>
+    /// The service's own listening port — not the port this API is served on. Always null for
+    /// Ollama, whose port is set by its own configuration.
+    /// </summary>
     public int? Port { get; init; }
 
     public double? UptimeSeconds { get; init; }
@@ -47,6 +50,15 @@ internal interface IApiActions
 
     /// <summary>Reports the current state without changing it.</summary>
     ApiStatus Status();
+
+    /// <summary>Starts Ollama if it is stopped. Throws <see cref="InvalidOperationException"/> if the launch fails.</summary>
+    ApiStatus StartOllama();
+
+    /// <summary>Stops Ollama if it is running.</summary>
+    ApiStatus StopOllama();
+
+    /// <summary>Reports whether Ollama is running without changing it.</summary>
+    ApiStatus OllamaStatus();
 }
 
 /// <summary>A response to write back, already rendered.</summary>
@@ -76,7 +88,11 @@ internal static class ApiRoutes
         "ComfyTray REST API\n\n" +
         "  GET  /api/status   is ComfyUI running?\n" +
         "  POST /api/start    start ComfyUI (GET also accepted)\n" +
-        "  POST /api/stop     stop ComfyUI (GET also accepted)\n";
+        "  POST /api/stop     stop ComfyUI (GET also accepted)\n" +
+        "\n" +
+        "  GET  /api/ollama/status   is Ollama running?\n" +
+        "  POST /api/ollama/start    start Ollama (GET also accepted)\n" +
+        "  POST /api/ollama/stop     stop Ollama (GET also accepted)\n";
 
     /// <summary>
     /// Maps a request onto a response. GET is accepted alongside POST on the two state-changing
@@ -115,6 +131,27 @@ internal static class ApiRoutes
         {
             return verb is "POST" or "GET"
                 ? Run(actions.Stop)
+                : MethodNotAllowed("POST, GET");
+        }
+
+        if (Matches(path, "/api/ollama/status"))
+        {
+            return verb is "GET" or "HEAD"
+                ? Ok(actions.OllamaStatus())
+                : MethodNotAllowed("GET");
+        }
+
+        if (Matches(path, "/api/ollama/start"))
+        {
+            return verb is "POST" or "GET"
+                ? Run(actions.StartOllama)
+                : MethodNotAllowed("POST, GET");
+        }
+
+        if (Matches(path, "/api/ollama/stop"))
+        {
+            return verb is "POST" or "GET"
+                ? Run(actions.StopOllama)
                 : MethodNotAllowed("POST, GET");
         }
 

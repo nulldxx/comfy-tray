@@ -48,6 +48,45 @@ internal sealed class FakeApiActions : IApiActions
         return Snapshot(changed: false);
     }
 
+    public bool OllamaRunning { get; set; }
+
+    public int OllamaStartCalls { get; private set; }
+
+    public int OllamaStopCalls { get; private set; }
+
+    public InvalidOperationException? OllamaStartFailure { get; set; }
+
+    public ApiStatus StartOllama()
+    {
+        OllamaStartCalls++;
+        if (OllamaStartFailure != null)
+        {
+            throw OllamaStartFailure;
+        }
+
+        var changed = !OllamaRunning;
+        OllamaRunning = true;
+        return OllamaSnapshot(changed);
+    }
+
+    public ApiStatus StopOllama()
+    {
+        OllamaStopCalls++;
+        var changed = OllamaRunning;
+        OllamaRunning = false;
+        return OllamaSnapshot(changed);
+    }
+
+    public ApiStatus OllamaStatus() => OllamaSnapshot(changed: false);
+
+    private ApiStatus OllamaSnapshot(bool changed) => new()
+    {
+        Running = OllamaRunning,
+        Pid = OllamaRunning ? 9876 : null,
+        UptimeSeconds = OllamaRunning ? 3.0 : null,
+        Changed = changed,
+    };
+
     private ApiStatus Snapshot(bool changed) => new()
     {
         Running = Running,

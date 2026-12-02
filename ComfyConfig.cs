@@ -110,6 +110,12 @@ internal sealed class ComfyConfig
     public int ApiPort { get; set; } = 8765;
 
     /// <summary>
+    /// Ollama's tray app, which the tray's Start/Stop Ollama items and the <c>/api/ollama/*</c>
+    /// routes drive. Defaults to where Ollama's own per-user installer puts it.
+    /// </summary>
+    public string OllamaPath { get; set; } = @"%LOCALAPPDATA%\Programs\Ollama\ollama app.exe";
+
+    /// <summary>
     /// The effective outbound policy, derived from the two flags above. Not persisted — the
     /// flags are the stored state, this is how the rest of the code reads them.
     /// </summary>
@@ -158,6 +164,7 @@ internal sealed class ComfyConfig
         ApiEnabled = other.ApiEnabled;
         ApiHost = other.ApiHost;
         ApiPort = other.ApiPort;
+        OllamaPath = other.OllamaPath;
         ExtraArguments = other.ExtraArguments;
     }
 
@@ -165,6 +172,8 @@ internal sealed class ComfyConfig
         System.Environment.ExpandEnvironmentVariables(value);
 
     public string ResolvedPythonPath => Expand(PythonPath);
+
+    public string ResolvedOllamaPath => Expand(OllamaPath);
 
     public string ResolvedMainScript => Expand(MainScript);
 

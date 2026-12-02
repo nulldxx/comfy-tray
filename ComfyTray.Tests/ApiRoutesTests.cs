@@ -156,4 +156,72 @@ public class ApiRoutesTests
     {
         Assert.Equal(200, ApiRoutes.Handle("GET", target, new FakeApiActions()).Status);
     }
+
+    /// <summary>
+    /// The Ollama routes go to Ollama and only Ollama: a script stopping one service must never
+    /// take the other down with it.
+    /// </summary>
+    [Fact]
+    public void OllamaRoutes_DriveOllamaAndLeaveComfyAlone()
+    {
+        var actions = new FakeApiActions { Running = true };
+
+        var started = Body(ApiRoutes.Handle("POST", "/api/ollama/start", actions));
+        var status = Body(ApiRoutes.Handle("GET", "/api/ollama/status", actions));
+        var stopped = Body(ApiRoutes.Handle("POST", "/api/ollama/stop", actions));
+
+        Assert.True(started.GetProperty("changed").GetBoolean());
+        Assert.True(status.GetProperty("running").GetBoolean());
+        Assert.Equal(9876, status.GetProperty("pid").GetInt32());
+        Assert.True(stopped.GetProperty("changed").GetBoolean());
+        Assert.False(stopped.GetProperty("running").GetBoolean());
+        Assert.Equal(1, actions.OllamaStartCalls);
+        Assert.Equal(1, actions.OllamaStopCalls);
+        Assert.Equal(0, actions.StartCalls);
+        Assert.Equal(0, actions.StopCalls);
+        Assert.True(actions.Running);
+    }
+
+    [Fact]
+    public void OllamaStart_IsIdempotent()
+    {
+        var actions = new FakeApiActions { OllamaRunning = true };
+
+        var body = Body(ApiRoutes.Handle("GET", "/api/ollama/start", actions));
+
+        Assert.Equal(200, ApiRoutes.Handle("GET", "/api/ollama/start", actions).Status);
+        Assert.False(body.GetProperty("changed").GetBoolean());
+        Assert.True(body.GetProperty("running").GetBoolean());
+    }
+
+    [Fact]
+    public void OllamaStart_ReportsALaunchFailureAsFiveHundred()
+    {
+        var actions = new FakeApiActions
+        {
+            OllamaStartFailure = new InvalidOperationException("Ollama was not found"),
+        };
+
+        var response = ApiRoutes.Handle("POST", "/api/ollama/start", actions);
+
+        Assert.Equal(500, response.Status);
+        Assert.Equal("Ollama was not found", Body(response).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public void OllamaStatus_RejectsPost()
+    {
+        var response = ApiRoutes.Handle("POST", "/api/ollama/status", new FakeApiActions());
+
+        Assert.Equal(405, response.Status);
+        Assert.Equal("GET", response.Allow);
+    }
+
+    [Fact]
+    public void Root_ListsTheOllamaEndpoints()
+    {
+        var response = ApiRoutes.Handle("GET", "/", new FakeApiActions());
+
+        Assert.Contains("/api/ollama/start", response.Body, StringComparison.Ordinal);
+    }
 }

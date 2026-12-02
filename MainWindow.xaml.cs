@@ -20,6 +20,7 @@ internal sealed partial class MainWindow : Window, IApiActions
     private readonly ComfyConfig _config;
     private readonly HookSettings _hooks = HookSettings.Load();
     private readonly ComfyServerManager _server = new();
+    private readonly OllamaManager _ollama;
     private GuardClient? _guard;
     private ApiServer? _api;
     private LogWindow? _logWindow;
@@ -39,6 +40,7 @@ internal sealed partial class MainWindow : Window, IApiActions
         WatchLogonItem.IsChecked = _config.WatchForUserLogon;
         RefreshOutboundChecks();
         _server.Hooks = _hooks;
+        _ollama = new OllamaManager(() => _config.ResolvedOllamaPath, _server.AppendExternalLog);
 
         // The guard's own log lines go through the same sink as everything else, so they appear
         // in the Logs window without any further plumbing.
@@ -92,6 +94,34 @@ internal sealed partial class MainWindow : Window, IApiActions
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
+
+    /// <summary>
+    /// Ollama runs independently of the tray and raises no events we could follow, so its two
+    /// items are brought up to date each time the menu opens rather than kept in step.
+    /// </summary>
+    private void ContextMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        var running = _ollama.IsRunning;
+        StartOllamaItem.IsEnabled = !running;
+        StopOllamaItem.IsEnabled = running;
+    }
+
+    private void StartOllama_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _ollama.Start();
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(ex.Message, "Could not start Ollama",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>Off the UI thread, since waiting for each process to exit can take a few seconds.</summary>
+    private void StopOllama_Click(object sender, RoutedEventArgs e) =>
+        _ = System.Threading.Tasks.Task.Run(_ollama.Stop);
 
     private void Purge_Click(object sender, RoutedEventArgs e)
     {
@@ -363,6 +393,15 @@ internal sealed partial class MainWindow : Window, IApiActions
 
     ApiStatus IApiActions.Status() => Dispatcher.Invoke(() => Snapshot(changed: false));
 
+    // Ollama keeps no state on the UI thread — the manager reads the process table and is safe
+    // from any thread — so these run on the API worker without marshalling.
+
+    ApiStatus IApiActions.StartOllama() => _ollama.Start();
+
+    ApiStatus IApiActions.StopOllama() => _ollama.Stop();
+
+    ApiStatus IApiActions.OllamaStatus() => _ollama.Status();
+
     private ApiStatus Snapshot(bool changed) => new()
     {
         Running = _server.IsRunning,
@@ -398,7 +437,8 @@ internal sealed partial class MainWindow : Window, IApiActions
                 $"Config: {ComfyConfig.ConfigPath}\n\n" +
                 (_api is null
                     ? "REST API: off (set \"apiEnabled\" in the config file to turn it on).\n\n"
-                    : $"REST API: {_api.Url} — /api/status, /api/start, /api/stop.\n" +
+                    : $"REST API: {_api.Url} — /api/status, /api/start, /api/stop, " +
+                      "and the same under /api/ollama/.\n" +
                       "Reaching it from another machine needs an inbound firewall rule, which this " +
                       "per-user install cannot add. From an elevated prompt:\n\n" +
                       "netsh advfirewall firewall add rule name=\"ComfyTray API\" dir=in " +
