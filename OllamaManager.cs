@@ -79,7 +79,9 @@ internal sealed class OllamaManager
             {
                 // Shell-executed and not redirected: Ollama's tray app is a GUI program with a
                 // life of its own, and should outlive ComfyTray rather than be tied to it.
-                using var process = Process.Start(new ProcessStartInfo(path)
+                // "--hide" is Ollama's own start-hidden switch (app/cmd/app/app.go): it comes up
+                // in the notification area only, without opening its window.
+                using var process = Process.Start(new ProcessStartInfo(path, "--hide")
                 {
                     UseShellExecute = true,
                     WorkingDirectory = Path.GetDirectoryName(path) ?? string.Empty,
