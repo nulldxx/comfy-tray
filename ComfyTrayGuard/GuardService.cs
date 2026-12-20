@@ -47,7 +47,14 @@ internal sealed class GuardService : ServiceBase
     /// </summary>
     private static readonly TimeSpan StartupJoinTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>Restarts the SCM may attempt after crashes before giving up.</summary>
+    private const int MaxRestarts = 3;
+
+    private static readonly TimeSpan RestartDelay = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RestartCountResetPeriod = TimeSpan.FromDays(1);
+
     private readonly GuardEventLog _log;
+    private readonly bool _console;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stopping = new();
 
@@ -73,6 +80,7 @@ internal sealed class GuardService : ServiceBase
         CanShutdown = true;
 
         _log = new GuardEventLog(console);
+        _console = console;
     }
 
     /// <summary>Runs the service loop in the foreground until the token is signalled.</summary>
@@ -128,6 +136,8 @@ internal sealed class GuardService : ServiceBase
     {
         try
         {
+            EnforceRestartLimit();
+
             _log.Info("connecting to the Windows Firewall");
             var store = new ComFirewallRuleStore();
             _log.Info("connected to the Windows Firewall");
@@ -244,6 +254,40 @@ internal sealed class GuardService : ServiceBase
     }
 
     protected override void OnShutdown() => OnStop();
+
+    /// <summary>
+    /// Makes the SCM give up after <see cref="MaxRestarts"/> crashes instead of restarting the
+    /// guard every few seconds forever.
+    ///
+    /// <para>
+    /// The installer cannot set this reliably: WixUtil's ServiceConfig has only three action
+    /// slots, and the SCM repeats the last one indefinitely, while the MSI 5.0 table that allows
+    /// more is documented by Microsoft as not working as expected. The service runs as
+    /// LocalSystem, so it sets the policy on itself every time it starts, which also corrects
+    /// installs made by older versions. Runs on the startup thread, never the SCM's, for the same
+    /// service-database-lock reason as everything else here.
+    /// </para>
+    /// </summary>
+    [SuppressMessage(
+        "Design",
+        "CA1031:DoNotCatchGeneralExceptionTypes",
+        Justification = "Best-effort: failing to set recovery actions must not stop the guard working.")]
+    private void EnforceRestartLimit()
+    {
+        if (_console)
+        {
+            return;
+        }
+
+        try
+        {
+            NativeMethods.SetRestartLimit(ServiceNameConstant, MaxRestarts, RestartDelay, RestartCountResetPeriod);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning($"could not set the service's recovery actions: {ex.Message}");
+        }
+    }
 
     /// <summary>
     /// Says so when the firewall will not act on what the guard creates.
