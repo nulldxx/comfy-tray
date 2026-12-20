@@ -69,14 +69,26 @@
           <ServiceDependency Id="MpsSvc" />
 
           <!--
-            Restart on failure. The service purges every rule it owns when it starts, so a crash
-            that leaves rules behind is repaired by the restart rather than needing a reboot.
+            Restart on failure, at most three times. The service purges every rule it owns when
+            it starts, so a crash that leaves rules behind is repaired by the restart rather than
+            needing a reboot.
+
+            The fourth action, "none", is what makes it a limit. Windows repeats the last action
+            for every failure past the end of the list, so three restarts and nothing else means
+            a restart every ten seconds forever if startup itself is broken, each one writing a
+            crash dump. util:ServiceConfig has only three slots and so cannot express this; the
+            MSI 5.0 table behind ServiceConfigFailureActions can (InstallerVersion is 500).
+            ResetPeriod is in seconds and Delay in milliseconds: the failure count clears after
+            a day without a crash.
           -->
-          <util:ServiceConfig FirstFailureActionType="restart"
-                              SecondFailureActionType="restart"
-                              ThirdFailureActionType="restart"
-                              RestartServiceDelayInSeconds="10"
-                              ResetPeriodInDays="1" />
+          <ServiceConfigFailureActions OnInstall="yes"
+                                       OnReinstall="yes"
+                                       ResetPeriod="86400">
+            <Failure Action="restartService" Delay="10000" />
+            <Failure Action="restartService" Delay="10000" />
+            <Failure Action="restartService" Delay="10000" />
+            <Failure Action="none" Delay="0" />
+          </ServiceConfigFailureActions>
         </ServiceInstall>
 
         <!--

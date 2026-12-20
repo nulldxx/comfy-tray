@@ -123,6 +123,13 @@ internal interface INetFwRules
     /// is conventionally hidden, so name lookup is unreliable, whereas DISPID_NEWENUM (-4) is
     /// fixed by the automation specification. Property rather than method so that the call is
     /// dispatched as DISPATCH_PROPERTYGET, which is how MIDL declares it.
+    ///
+    /// <para>
+    /// Whatever the declared type, the runtime marshals DISPID_NEWENUM on an IDispatch interface
+    /// through <c>EnumeratorToEnumVariantMarshaler</c>, so what arrives is a managed
+    /// <see cref="System.Collections.IEnumerator"/>, never the raw <c>IEnumVARIANT</c>. Cast it
+    /// to <c>IEnumerator</c>; a cast to <c>IEnumVARIANT</c> always throws.
+    /// </para>
     /// </summary>
     [DispId(-4)]
     object NewEnum { [return: MarshalAs(UnmanagedType.IUnknown)] get; }

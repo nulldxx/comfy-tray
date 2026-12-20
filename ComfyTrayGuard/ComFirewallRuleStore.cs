@@ -1,10 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
 
 namespace ComfyTray;
 
@@ -52,38 +52,31 @@ internal sealed class ComFirewallRuleStore : IFirewallRuleStore, IDisposable
         lock (_gate)
         {
             var found = new List<GuardRuleRecord>();
-            var rules = Policy.Rules;
-            var enumerator = (IEnumVARIANT)rules.NewEnum;
-            var buffer = new object[1];
-            var fetched = Marshal.AllocCoTaskMem(sizeof(int));
+            // The runtime treats DISPID_NEWENUM on an IDispatch interface specially: it wraps the
+            // COM IEnumVARIANT in a managed IEnumerator before the caller sees it, whatever the
+            // declared return type. Casting to IEnumVARIANT therefore always fails, so enumerate
+            // through the IEnumerator the runtime actually hands back.
+            var enumerator = Policy.Rules.NewEnum as IEnumerator
+                ?? throw new InvalidOperationException("The firewall rule collection did not return an enumerator.");
 
-            try
+            while (enumerator.MoveNext())
             {
-                // Next returns S_OK (0) while it yields an item and S_FALSE (1) at the end.
-                while (enumerator.Next(1, buffer, fetched) == 0)
+                if (enumerator.Current is not INetFwRule rule)
                 {
-                    if (buffer[0] is not INetFwRule rule)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    try
+                try
+                {
+                    if (TryDescribe(rule, out var record))
                     {
-                        if (TryDescribe(rule, out var record))
-                        {
-                            found.Add(record);
-                        }
-                    }
-                    finally
-                    {
-                        Release(rule);
+                        found.Add(record);
                     }
                 }
-            }
-            finally
-            {
-                Marshal.FreeCoTaskMem(fetched);
-                Release(enumerator);
+                finally
+                {
+                    Release(rule);
+                }
             }
 
             return found;

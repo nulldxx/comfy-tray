@@ -189,6 +189,10 @@ internal sealed class GuardService : ServiceBase
         }
     }
 
+    [SuppressMessage(
+        "Design",
+        "CA1031:DoNotCatchGeneralExceptionTypes",
+        Justification = "Shutdown must complete: an exception escaping OnStop crashes the process and triggers a restart loop.")]
     protected override void OnStop()
     {
         _log.Info("service stopping");
@@ -219,7 +223,23 @@ internal sealed class GuardService : ServiceBase
 
         // Null when the firewall was never reached, in which case there is nothing of ours on
         // the machine to remove and saying "removed 0" is the truth.
-        var removed = sessions?.PurgeAll() ?? 0;
+        //
+        // The purge must not throw. A failed startup calls Stop(), which runs this inline, and
+        // the commonest reason startup fails is that the same purge failed a moment earlier.
+        // An exception escaping here kills the process, the SCM records a crash rather than a
+        // stop, and the recovery actions restart it straight back into the same failure.
+        int removed;
+        try
+        {
+            removed = sessions?.PurgeAll() ?? 0;
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"could not remove firewall rules on stop: {ex.Message}");
+            _log.Info("service stopped");
+            return;
+        }
+
         _log.Info($"service stopped; removed {removed} firewall rule(s)");
     }
 
