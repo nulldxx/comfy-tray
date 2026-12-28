@@ -26,6 +26,7 @@
     <Compile Include="..\BasaltLaunch.cs" Link="BasaltLaunch.cs" />
     <Compile Include="..\BasaltRelease.cs" Link="BasaltRelease.cs" />
     <Compile Include="..\SessionYield.cs" Link="SessionYield.cs" />
+    <Compile Include="..\TrayStatus.cs" Link="TrayStatus.cs" />
     <Compile Include="..\ApiRoutes.cs" Link="ApiRoutes.cs" />
     <Compile Include="..\ApiServer.cs" Link="ApiServer.cs" />
   </ItemGroup>

@@ -12,7 +12,7 @@
         <tb:TaskbarIcon
             x:Name="TrayIcon"
             IconSource="/icons/red.ico"
-            ToolTipText="ComfyUI: Stopped"
+            ToolTipText="Nothing running"
             Visibility="Visible"
             TrayLeftMouseUp="TrayIcon_LeftClick">
             <tb:TaskbarIcon.ContextMenu>

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace ComfyTray;
@@ -14,11 +15,10 @@ namespace ComfyTray;
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:TypesThatOwnDisposableFieldsShouldBeDisposable", Justification = "WPF Window lifetime is framework-managed; the server is disposed on Exit.")]
 internal sealed partial class MainWindow : Window, IApiActions
 {
-    private static readonly BitmapImage RedIcon =
-        new(new Uri("pack://application:,,,/icons/red.ico"));
-
-    private static readonly BitmapImage GreenIcon =
-        new(new Uri("pack://application:,,,/icons/green.ico"));
+    private static readonly BitmapImage RedIcon = LoadIcon("red");
+    private static readonly BitmapImage ComfyIcon = LoadIcon("green-c");
+    private static readonly BitmapImage OllamaIcon = LoadIcon("green-o");
+    private static readonly BitmapImage BasaltIcon = LoadIcon("green-b");
 
     private readonly ComfyConfig _config;
     private readonly HookSettings _hooks = HookSettings.Load();
@@ -36,6 +36,15 @@ internal sealed partial class MainWindow : Window, IApiActions
 
     /// <summary>What the logon watch stopped, and so should start again when this session returns.</summary>
     private readonly SessionYield _yield = new();
+
+    /// <summary>Drives <see cref="PollEngines"/>.</summary>
+    private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromSeconds(2) };
+
+    /// <summary>True while a poll is under way. UI thread only.</summary>
+    private bool _polling;
+
+    /// <summary>Which of Ollama and Basalt were running at the last poll. UI thread only.</summary>
+    private Engines _polled;
 
     /// <summary>True while another session holds the physical console.</summary>
     private volatile bool _away;
@@ -61,6 +70,10 @@ internal sealed partial class MainWindow : Window, IApiActions
         _server.StateChanged += OnServerStateChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         UpdateForState(_server.State);
+
+        _poll.Tick += (_, _) => PollEngines();
+        _poll.Start();
+        PollEngines();
 
         StartApi();
 
@@ -677,13 +690,67 @@ internal sealed partial class MainWindow : Window, IApiActions
     private void UpdateForState(ComfyState state)
     {
         var running = state == ComfyState.Running;
-        TrayIcon.IconSource = running ? GreenIcon : RedIcon;
-        TrayIcon.ToolTipText = running ? "ComfyUI: Running" : "ComfyUI: Stopped";
+        UpdateIcon();
         ComfyMenu.Header = running ? "ComfyUI (running)" : "ComfyUI (stopped)";
         StartItem.IsEnabled = !running;
         StopItem.IsEnabled = running;
         RestartItem.IsEnabled = running;
     }
+
+    /// <summary>
+    /// Keeps the icon in step with Ollama and Basalt, which can come and go without the tray's
+    /// help. Off the UI thread, because looking can wait for an engine that is being stopped.
+    /// </summary>
+    private async void PollEngines()
+    {
+        if (_polling)
+        {
+            return;
+        }
+
+        _polling = true;
+        try
+        {
+            _polled = await Task.Run(() =>
+                (_ollama.IsRunning ? Engines.Ollama : Engines.None) |
+                (_basalt.IsRunning ? Engines.Basalt : Engines.None)).ConfigureAwait(true);
+            UpdateIcon();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+        {
+            // The process list could not be read. Leave the icon alone until the next poll.
+        }
+        finally
+        {
+            _polling = false;
+        }
+    }
+
+    /// <summary>Shows what is running. Sets only what has changed, so polling does not redraw the icon.</summary>
+    private void UpdateIcon()
+    {
+        var running = _polled | (_server.State == ComfyState.Running ? Engines.Comfy : Engines.None);
+
+        var icon = TrayStatus.IconFor(running) switch
+        {
+            Engines.Comfy => ComfyIcon,
+            Engines.Ollama => OllamaIcon,
+            Engines.Basalt => BasaltIcon,
+            _ => RedIcon,
+        };
+        if (TrayIcon.IconSource != icon)
+        {
+            TrayIcon.IconSource = icon;
+        }
+
+        var toolTip = TrayStatus.ToolTip(running);
+        if (TrayIcon.ToolTipText != toolTip)
+        {
+            TrayIcon.ToolTipText = toolTip;
+        }
+    }
+
+    private static BitmapImage LoadIcon(string name) => new(new Uri($"pack://application:,,,/icons/{name}.ico"));
 
     private void About_Click(object sender, RoutedEventArgs e)
     {
@@ -720,6 +787,8 @@ internal sealed partial class MainWindow : Window, IApiActions
     {
         // SystemEvents holds a static event; unsubscribe so the window isn't leaked.
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+
+        _poll.Stop();
 
         // Before the server goes down, so a request arriving mid-shutdown cannot restart it.
         _api?.Dispose();

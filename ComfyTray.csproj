@@ -26,7 +26,9 @@
   <ItemGroup>
     <Resource Include="icons\app.ico" />
     <Resource Include="icons\red.ico" />
-    <Resource Include="icons\green.ico" />
+    <Resource Include="icons\green-c.ico" />
+    <Resource Include="icons\green-o.ico" />
+    <Resource Include="icons\green-b.ico" />
     <None Include="icons\app.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
