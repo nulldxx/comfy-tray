@@ -32,12 +32,17 @@ internal sealed class SessionYield
     }
 
     /// <summary>
-    /// This engine was started, so it needs no restoring, and neither does anything it cannot share
-    /// the GPU with: restoring that would stop it again.
+    /// This engine was started, so it needs no restoring, and neither does anything it cannot run
+    /// beside: restoring that would stop it again.
     /// </summary>
     public void Started(Engines engine)
     {
-        var conflicts = engine == Engines.Basalt ? Engines.Comfy | Engines.Ollama : Engines.Basalt;
+        var conflicts = engine switch
+        {
+            Engines.Basalt => Engines.Ollama,
+            Engines.Ollama => Engines.Basalt,
+            _ => Engines.None,
+        };
         lock (_gate)
         {
             _pending &= ~(engine | conflicts);

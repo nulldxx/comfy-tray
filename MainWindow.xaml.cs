@@ -27,6 +27,9 @@ internal sealed partial class MainWindow : Window, IApiActions
     private readonly BasaltManager _basalt;
     private readonly BasaltUpdater _basaltUpdater;
 
+    /// <summary>Kept under the 15 seconds an API client may wait for a start.</summary>
+    private static readonly TimeSpan ComfyUnloadLimit = TimeSpan.FromSeconds(8);
+
     /// <summary>Serialises engine starts. Never taken on the UI thread.</summary>
     private readonly object _swap = new();
 
@@ -45,6 +48,9 @@ internal sealed partial class MainWindow : Window, IApiActions
 
     /// <summary>Which of Ollama and Basalt were running at the last poll. UI thread only.</summary>
     private Engines _polled;
+
+    /// <summary>Whether Basalt was up without a model at the last poll. UI thread only.</summary>
+    private bool _basaltIdle;
 
     /// <summary>True while another session holds the physical console.</summary>
     private volatile bool _away;
@@ -224,9 +230,9 @@ internal sealed partial class MainWindow : Window, IApiActions
             }
         });
 
-    // Basalt fills the GPU, so it cannot usefully share it: starting Basalt stops ComfyUI and
-    // Ollama, and starting either of those stops Basalt. ComfyUI and Ollama coexist as they always
-    // have. Every start goes through the methods below, which hold _swap so that two starts cannot
+    // Basalt fills the GPU, so nothing else can have models loaded beside it. ComfyUI and Basalt can
+    // both unload on request, so both stay running and starting one unloads the other. Ollama and
+    // Basalt still stop each other. ComfyUI and Ollama coexist as they always have. Every start goes through the methods below, which hold _swap so that two starts cannot
     // interleave. They must be called from a worker, never the UI thread: they wait on the UI
     // thread to drive ComfyUI, so the UI thread waiting on _swap would deadlock.
 
@@ -236,7 +242,7 @@ internal sealed partial class MainWindow : Window, IApiActions
         {
             if (!_server.IsRunning)
             {
-                _basalt.Stop();
+                _basalt.Unload();
             }
 
             var status = LaunchComfy(restart: false);
@@ -249,7 +255,7 @@ internal sealed partial class MainWindow : Window, IApiActions
     {
         lock (_swap)
         {
-            _basalt.Stop();
+            _basalt.Unload();
             var status = LaunchComfy(restart: true);
             _yield.Started(Engines.Comfy);
             return status;
@@ -289,7 +295,7 @@ internal sealed partial class MainWindow : Window, IApiActions
             if (!_basalt.IsRunning)
             {
                 _basalt.EnsureLaunchable();
-                StopComfy();
+                UnloadComfy();
                 _ollama.Stop();
             }
 
@@ -297,6 +303,27 @@ internal sealed partial class MainWindow : Window, IApiActions
             _yield.Started(Engines.Basalt);
             return status;
         }
+    }
+
+    /// <summary>
+    /// Has ComfyUI give up the GPU, stopping it only if it will not. Basalt must not start before
+    /// then: it loads a model straight away, and exits if that does not fit.
+    /// </summary>
+    private void UnloadComfy()
+    {
+        if (Dispatcher.Invoke(() => _server.ListenPort) is not { } port)
+        {
+            return;
+        }
+
+        if (ComfyMemory.Free(port, ComfyUnloadLimit))
+        {
+            _server.AppendExternalLog("[comfy-tray] ComfyUI's models are unloaded, making room for Basalt.");
+            return;
+        }
+
+        _server.AppendExternalLog("[comfy-tray] ComfyUI did not free the GPU for Basalt, so it is being stopped.");
+        StopComfy();
     }
 
     private ApiStatus RestartBasalt()
@@ -711,9 +738,9 @@ internal sealed partial class MainWindow : Window, IApiActions
         _polling = true;
         try
         {
-            _polled = await Task.Run(() =>
-                (_ollama.IsRunning ? Engines.Ollama : Engines.None) |
-                (_basalt.IsRunning ? Engines.Basalt : Engines.None)).ConfigureAwait(true);
+            var (ollama, basalt) = await Task.Run(() => (_ollama.IsRunning, _basalt.Status())).ConfigureAwait(true);
+            _polled = (ollama ? Engines.Ollama : Engines.None) | (basalt.Running ? Engines.Basalt : Engines.None);
+            _basaltIdle = basalt.State == BasaltLaunch.Describe(BasaltState.Idle);
             UpdateIcon();
         }
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
@@ -731,7 +758,7 @@ internal sealed partial class MainWindow : Window, IApiActions
     {
         var running = _polled | (_server.State == ComfyState.Running ? Engines.Comfy : Engines.None);
 
-        var icon = TrayStatus.IconFor(running) switch
+        var icon = TrayStatus.IconFor(running, _basaltIdle) switch
         {
             Engines.Comfy => ComfyIcon,
             Engines.Ollama => OllamaIcon,
@@ -769,8 +796,8 @@ internal sealed partial class MainWindow : Window, IApiActions
                       "per-user install cannot add. From an elevated prompt:\n\n" +
                       "netsh advfirewall firewall add rule name=\"ComfyTray API\" dir=in " +
                       "action=allow program=\"%LocalAppData%\\Programs\\ComfyTray\\ComfyTray.exe\" enable=yes\n\n") +
-                $"Basalt: listens on {_config.BasaltHost}:{_config.BasaltPort} with no API key. Starting it " +
-                "stops ComfyUI and Ollama, and starting either of those stops it. To reach it from " +
+                $"Basalt: listens on {_config.BasaltHost}:{_config.BasaltPort} with no API key. It and ComfyUI " +
+                "can both run, taking turns with the GPU; it and Ollama stop each other. To reach it from " +
                 "another machine, from an elevated prompt:\n\n" +
                 "netsh advfirewall firewall add rule name=\"Basalt API\" dir=in action=allow " +
                 $"protocol=TCP localport={_config.BasaltPort} profile=private remoteip=localsubnet\n\n" +

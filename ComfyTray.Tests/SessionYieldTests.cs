@@ -39,24 +39,28 @@ public class SessionYieldTests
     }
 
     [Fact]
-    public void StartingBasalt_DropsTheOthers()
+    public void OllamaAndBasalt_DropEachOther()
     {
-        _yield.Yielded(Engines.Comfy);
         _yield.Yielded(Engines.Ollama);
         _yield.Started(Engines.Basalt);
+        Assert.Equal(Engines.None, _yield.Take());
 
+        _yield.Yielded(Engines.Basalt);
+        _yield.Started(Engines.Ollama);
         Assert.Equal(Engines.None, _yield.Take());
     }
 
-    [Theory]
-    [InlineData(nameof(Engines.Comfy))]
-    [InlineData(nameof(Engines.Ollama))]
-    public void StartingAnotherEngine_DropsBasalt(string engine)
+    [Fact]
+    public void ComfyAndBasalt_DoNotDisplaceEachOther()
     {
+        _yield.Yielded(Engines.Comfy);
         _yield.Yielded(Engines.Basalt);
-        _yield.Started(System.Enum.Parse<Engines>(engine));
+        _yield.Started(Engines.Basalt);
+        Assert.Equal(Engines.Comfy, _yield.Take());
 
-        Assert.Equal(Engines.None, _yield.Take());
+        _yield.Yielded(Engines.Basalt);
+        _yield.Started(Engines.Comfy);
+        Assert.Equal(Engines.Basalt, _yield.Take());
     }
 
     [Fact]

@@ -7,11 +7,12 @@ internal static class TrayStatus
 {
     /// <summary>
     /// The engine whose initial goes on the icon, or none for the red one. There is room for only
-    /// one letter, and ComfyUI and Ollama can run together. Ollama gives way, because its app often
-    /// sits idle in the background; the tooltip names everything.
+    /// one letter, and engines can run together. Ollama gives way, because its app often sits idle
+    /// in the background. Between ComfyUI and Basalt it is whichever can have the GPU: Basalt
+    /// unless it has no model loaded. The tooltip names everything.
     /// </summary>
-    public static Engines IconFor(Engines running) =>
-        running.HasFlag(Engines.Basalt) ? Engines.Basalt
+    public static Engines IconFor(Engines running, bool basaltIdle) =>
+        running.HasFlag(Engines.Basalt) && !(basaltIdle && running.HasFlag(Engines.Comfy)) ? Engines.Basalt
         : running.HasFlag(Engines.Comfy) ? Engines.Comfy
         : running & Engines.Ollama;
 

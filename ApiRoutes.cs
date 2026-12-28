@@ -119,9 +119,9 @@ internal static class ApiRoutes
         "  POST /api/basalt/start    start Basalt (GET also accepted)\n" +
         "  POST /api/basalt/stop     stop Basalt (GET also accepted)\n" +
         "\n" +
-        "Basalt needs the GPU to itself: starting it stops ComfyUI and Ollama, and starting\n" +
-        "either of those stops Basalt. When idle its model is unloaded, and the next request\n" +
-        "to Basalt loads it again.\n";
+        "Only one of ComfyUI and Basalt can have models loaded. Both can run: starting one has\n" +
+        "the other unload. Basalt and Ollama stop each other. When idle Basalt's model is\n" +
+        "unloaded, and the next request to Basalt loads it again.\n";
 
     /// <summary>
     /// Maps a request onto a response. GET is accepted alongside POST on the two state-changing

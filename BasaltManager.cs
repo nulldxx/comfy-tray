@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ComfyTray;
@@ -33,6 +34,12 @@ internal sealed class BasaltManager : IDisposable
 
     private static readonly HttpClient Http =
         new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(2) };
+
+    private static readonly TimeSpan UnloadLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>Unloading answers only once it is done, so it is limited by <see cref="UnloadLimit"/> instead.</summary>
+    private static readonly HttpClient UnloadHttp =
+        new(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
     private readonly object _gate = new();
     private readonly ComfyConfig _config;
@@ -185,6 +192,36 @@ internal sealed class BasaltManager : IDisposable
         _log($"[comfy-tray] Started Basalt ({exe}) on {_config.BasaltHost}:{port}; loading its model.");
         _ = Task.Run(() => ReportWhenReadyAsync(run, port));
         return Describe(BasaltState.Starting, pid, port, 0, changed: true);
+    }
+
+    /// <summary>
+    /// Has Basalt free the GPU while staying up; its next request loads a model again. Best effort:
+    /// one that is answering a request keeps its model, and unloads when idle.
+    /// </summary>
+    public void Unload()
+    {
+        var before = Status();
+        if (before.Port is not { } port || before.State == BasaltLaunch.Describe(BasaltState.Idle))
+        {
+            return;
+        }
+
+        try
+        {
+            using var limit = new CancellationTokenSource(UnloadLimit);
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"http://127.0.0.1:{port}/v1/unload"))
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+            };
+            using var response = UnloadHttp.Send(request, limit.Token);
+            _log(response.IsSuccessStatusCode
+                ? "[comfy-tray] Unloaded Basalt's model, making room for ComfyUI."
+                : $"[comfy-tray] Basalt kept its model (HTTP {(int)response.StatusCode}); it may be answering a request.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+        {
+            _log($"[comfy-tray] Could not unload Basalt's model: {ex.Message}");
+        }
     }
 
     /// <summary>Stops every Basalt process, whoever started it.</summary>
