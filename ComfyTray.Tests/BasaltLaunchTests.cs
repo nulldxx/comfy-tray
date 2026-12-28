@@ -43,6 +43,20 @@ public sealed class BasaltLaunchTests : IDisposable
         Assert.Equal(usable, BasaltLaunch.FindExecutable(_root));
     }
 
+    /// <summary>An upgrade keeps the new release's bin under another name until it is ready.</summary>
+    [Fact]
+    public void InstalledVersion_IgnoresAPendingUpgrade()
+    {
+        Assert.Null(BasaltLaunch.InstalledVersion(_root));
+
+        Install("basalt-v0.10.0-windows-x64");
+        var pending = Directory.CreateDirectory(
+            Path.Combine(_root, "app", "basalt-v0.11.0-windows-x64", "bin.pending")).FullName;
+        File.WriteAllText(Path.Combine(pending, "basalt.exe"), string.Empty);
+
+        Assert.Equal(new Version(0, 10, 0), BasaltLaunch.InstalledVersion(_root));
+    }
+
     [Fact]
     public void FindExecutable_ReturnsNullWhenThereIsNothingToFind()
     {

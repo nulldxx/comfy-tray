@@ -43,6 +43,9 @@
                         <MenuItem x:Name="RestartBasaltItem" Header="Restart" Click="RestartBasalt_Click"/>
                         <Separator/>
                         <MenuItem x:Name="BasaltConsoleItem" Header="Open console" Click="BasaltConsole_Click"/>
+                        <Separator/>
+                        <MenuItem x:Name="CheckBasaltItem" Header="Check for updates" Click="CheckBasalt_Click"/>
+                        <MenuItem x:Name="UpgradeBasaltItem" Header="Upgrade Basalt" Click="UpgradeBasalt_Click"/>
                     </MenuItem>
                     <Separator/>
                     <MenuItem x:Name="WatchLogonItem" Header="Watch for user logon" IsCheckable="True" Click="WatchLogon_Click"

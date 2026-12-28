@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <PackageReference Include="H.NotifyIcon.Wpf" Version="2.1.4" />
+    <!-- Verifies the Ed25519 signature on Basalt's releases, which .NET has no public API for. -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2" />
   </ItemGroup>
 
   <ItemGroup>

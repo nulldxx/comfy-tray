@@ -57,6 +57,14 @@ internal static class BasaltLaunch
         return best;
     }
 
+    /// <summary>The version <see cref="FindExecutable"/> would launch, or null when there is none.</summary>
+    public static Version? InstalledVersion(string directory)
+    {
+        // app\basalt-v0.11.0-windows-x64\bin\basalt.exe
+        var release = Path.GetDirectoryName(Path.GetDirectoryName(FindExecutable(directory)));
+        return release is null ? null : ParseVersion(Path.GetFileName(release));
+    }
+
     /// <summary>Reads the version out of a release folder's name, or null if it is not one.</summary>
     internal static Version? ParseVersion(string folderName)
     {

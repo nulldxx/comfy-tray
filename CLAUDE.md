@@ -36,6 +36,8 @@ dotnet publish ComfyTray.csproj -c Release -o bin/Release/net10.0-windows/publis
 
 [Basalt](https://github.com/jesdga95/basalt) is a console-only LLM server. `BasaltManager.cs` owns the process; `BasaltLaunch.cs` holds the portable, tested parts (finding the exe, arguments, reading `/health`). It runs the newest `app\basalt-v*-windows-x64\bin\basalt.exe` under `BasaltDirectory` (default `%USERPROFILE%\basalt`) with that folder's `basalt_config.json`, always passing `--host`/`--port` from `BasaltHost`/`BasaltPort` (default `0.0.0.0:8080`), because Basalt otherwise listens on loopback only. There is no API key, by choice.
 
+"Check for updates" and "Upgrade Basalt" live in `BasaltUpdater.cs`; `BasaltRelease.cs` verifies the minisign signature on the release's `release.json` against a pinned key (via BouncyCastle, whose DLL the MSI must ship). A release unpacks beside the old one with its `bin` named `bin.pending`, so `FindExecutable` ignores it until `uv sync`, `basalt config check` and `basalt doctor` have passed. Old versions are kept. Those checks run as `basalt.exe` and so look like a running Basalt: `Activate` must be called under `_swap`.
+
 - **GPU swap**: starting Basalt stops ComfyUI and Ollama; starting either of those stops Basalt. Every start goes through the `_swap`-guarded methods in `MainWindow.xaml.cs`, which must never run on the UI thread.
 - Unlike Ollama, a Basalt the tray started stops when the tray exits (kill-on-close job object).
 - **Idle unload**: `BasaltIdleUnloadMinutes` (default 5, 0 = never) becomes `--idle-unload`. Basalt then frees the GPU but keeps listening, and reloads on the next request. It still counts as running, because a request could reload it at any moment, so the GPU swap must still stop it.

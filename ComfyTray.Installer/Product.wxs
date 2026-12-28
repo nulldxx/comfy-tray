@@ -87,6 +87,18 @@
                        Value="1"
                        KeyPath="yes" />
       </Component>
+
+      <!-- Verifies the signature on Basalt's releases -->
+      <Component Id="BouncyCastle" Guid="{3D01CB0B-1284-4EDC-8AA9-4E5B123A3C1E}">
+        <File Id="BouncyCastleDll"
+              Source="$(var.ComfyTray.TargetDir)BouncyCastle.Cryptography.dll" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\ComfyTray\Components"
+                       Name="BouncyCastle"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
     </DirectoryRef>
 
     <!-- Icons folder component -->
@@ -156,6 +168,7 @@
       <ComponentRef Id="IconsComponent" />
       <ComponentRef Id="HNotifyIcon" />
       <ComponentRef Id="HNotifyIconCore" />
+      <ComponentRef Id="BouncyCastle" />
       <ComponentRef Id="ApplicationShortcut" />
     </Feature>
 

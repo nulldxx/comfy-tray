@@ -25,6 +25,7 @@ internal sealed partial class MainWindow : Window, IApiActions
     private readonly ComfyServerManager _server = new();
     private readonly OllamaManager _ollama;
     private readonly BasaltManager _basalt;
+    private readonly BasaltUpdater _basaltUpdater;
 
     /// <summary>Serialises engine starts. Never taken on the UI thread.</summary>
     private readonly object _swap = new();
@@ -50,6 +51,7 @@ internal sealed partial class MainWindow : Window, IApiActions
         _server.Hooks = _hooks;
         _ollama = new OllamaManager(() => _config.ResolvedOllamaPath, _server.AppendExternalLog);
         _basalt = new BasaltManager(_config, _server.AppendExternalLog);
+        _basaltUpdater = new BasaltUpdater(_config, _server.AppendExternalLog);
 
         // The guard's own log lines go through the same sink as everything else, so they appear
         // in the Logs window without any further plumbing.
@@ -130,6 +132,65 @@ internal sealed partial class MainWindow : Window, IApiActions
             MessageBox.Show(ex.Message, "Could not open the Basalt console",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private async void CheckBasalt_Click(object sender, RoutedEventArgs e) =>
+        await RunUpdateAsync("Checking for updates...", async () =>
+        {
+            var update = await _basaltUpdater.CheckAsync().ConfigureAwait(false);
+            return update.IsAvailable
+                ? $"Basalt {update.Latest.Version} is available. You have {update.Installed}.\n\n" +
+                  "Choose Upgrade Basalt from the tray menu to install it."
+                : UpToDate(update);
+        }).ConfigureAwait(true);
+
+    private async void UpgradeBasalt_Click(object sender, RoutedEventArgs e) =>
+        await RunUpdateAsync("Upgrading (see Logs)...", async () =>
+        {
+            var update = await _basaltUpdater.CheckAsync().ConfigureAwait(false);
+            if (!update.IsAvailable)
+            {
+                return UpToDate(update);
+            }
+
+            await _basaltUpdater.PrepareAsync(update.Latest).ConfigureAwait(false);
+            var restarted = SwitchBasalt(update.Latest);
+            return $"Basalt was upgraded from {update.Installed} to {update.Latest.Version}" +
+                (restarted ? " and restarted." : ".");
+        }).ConfigureAwait(true);
+
+    private static string UpToDate(BasaltUpdate update) => $"Basalt {update.Installed} is up to date.";
+
+    /// <summary>
+    /// Runs a check or an upgrade on a worker and shows how it went. Both items are disabled
+    /// meanwhile, so only one can be under way; an upgrade takes minutes, so its item says so.
+    /// </summary>
+    private async Task RunUpdateAsync(string progress, Func<Task<string>> action)
+    {
+        var header = UpgradeBasaltItem.Header;
+        CheckBasaltItem.IsEnabled = false;
+        UpgradeBasaltItem.IsEnabled = false;
+        UpgradeBasaltItem.Header = progress;
+
+        string message;
+        var icon = MessageBoxImage.Information;
+        try
+        {
+            message = await Task.Run(action).ConfigureAwait(true);
+        }
+        catch (InvalidOperationException ex)
+        {
+            message = ex.Message;
+            icon = MessageBoxImage.Error;
+        }
+        finally
+        {
+            UpgradeBasaltItem.Header = header;
+            CheckBasaltItem.IsEnabled = true;
+            UpgradeBasaltItem.IsEnabled = true;
+        }
+
+        MessageBox.Show(message, "Basalt", MessageBoxButton.OK, icon);
     }
 
     /// <summary>
@@ -232,6 +293,35 @@ internal sealed partial class MainWindow : Window, IApiActions
             _basalt.EnsureLaunchable();
             _basalt.Stop();
             return RequireRestarted("Basalt", StartBasalt());
+        }
+    }
+
+    /// <summary>
+    /// Makes a prepared release the one in use, restarting Basalt if it was running. Holds
+    /// <see cref="_swap"/> because the release's checks pass for a running Basalt.
+    /// </summary>
+    /// <returns>Whether Basalt was restarted.</returns>
+    private bool SwitchBasalt(BasaltRelease release)
+    {
+        lock (_swap)
+        {
+            var running = _basalt.IsRunning;
+            _basaltUpdater.Activate(release);
+            if (!running)
+            {
+                return false;
+            }
+
+            try
+            {
+                RestartBasalt();
+                return true;
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new InvalidOperationException(
+                    $"Basalt {release.Version} was installed, but could not be restarted: {ex.Message}", ex);
+            }
         }
     }
 
