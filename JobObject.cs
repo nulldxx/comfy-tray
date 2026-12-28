@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 namespace ComfyTray;
 
 /// <summary>
-/// A Win32 job object holding the ComfyUI process and everything it spawns.
+/// A Win32 job object holding a server process (ComfyUI or Basalt) and everything it spawns.
 ///
 /// <para>
 /// A job is the only way to enumerate a process tree that is reliably correct. Walking parent
@@ -142,7 +142,7 @@ internal sealed partial class JobObject : IDisposable
                     job, ExtendedLimitInformationClass, buffer, (uint)size)))
             {
                 throw new InvalidOperationException(
-                    "Could not configure the job object to stop ComfyUI with the tray " +
+                    "Could not configure the job object to stop the server with the tray " +
                     $"(error {Marshal.GetLastWin32Error()}).");
             }
         }

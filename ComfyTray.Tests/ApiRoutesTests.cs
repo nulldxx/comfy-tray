@@ -224,4 +224,57 @@ public class ApiRoutesTests
 
         Assert.Contains("/api/ollama/start", response.Body, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void BasaltRoutes_DriveBasaltAndReportItsProgress()
+    {
+        var actions = new FakeApiActions();
+
+        var started = Body(ApiRoutes.Handle("POST", "/api/basalt/start", actions));
+        actions.BasaltState = "running";
+        var status = Body(ApiRoutes.Handle("GET", "/api/basalt/status", actions));
+        var stopped = Body(ApiRoutes.Handle("POST", "/api/basalt/stop", actions));
+
+        Assert.True(started.GetProperty("changed").GetBoolean());
+        Assert.True(started.GetProperty("running").GetBoolean());
+        Assert.Equal("loading", started.GetProperty("state").GetString());
+        Assert.Equal("running", status.GetProperty("state").GetString());
+        Assert.Equal(8080, status.GetProperty("port").GetInt32());
+        Assert.Equal("stopped", stopped.GetProperty("state").GetString());
+        Assert.Equal(1, actions.BasaltStartCalls);
+        Assert.Equal(1, actions.BasaltStopCalls);
+        Assert.Equal(0, actions.StartCalls);
+        Assert.Equal(0, actions.OllamaStartCalls);
+    }
+
+    [Fact]
+    public void BasaltStart_ReportsALaunchFailureAsFiveHundred()
+    {
+        var actions = new FakeApiActions
+        {
+            BasaltStartFailure = new InvalidOperationException("Basalt was not found"),
+        };
+
+        var response = ApiRoutes.Handle("POST", "/api/basalt/start", actions);
+
+        Assert.Equal(500, response.Status);
+        Assert.Equal("Basalt was not found", Body(response).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public void BasaltStatus_RejectsPost()
+    {
+        var response = ApiRoutes.Handle("POST", "/api/basalt/status", new FakeApiActions());
+
+        Assert.Equal(405, response.Status);
+        Assert.Equal("GET", response.Allow);
+    }
+
+    [Fact]
+    public void Root_ListsTheBasaltEndpoints()
+    {
+        var response = ApiRoutes.Handle("GET", "/", new FakeApiActions());
+
+        Assert.Contains("/api/basalt/start", response.Body, StringComparison.Ordinal);
+    }
 }

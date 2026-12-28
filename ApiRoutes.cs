@@ -5,15 +5,24 @@ using System.Text.Json.Serialization;
 namespace ComfyTray;
 
 /// <summary>
-/// A managed service (ComfyUI or Ollama) as the REST API reports it. <see cref="Pid"/>, <see cref="Port"/> and
+/// A managed service (ComfyUI, Ollama or Basalt) as the REST API reports it. <see cref="Pid"/>, <see cref="Port"/> and
 /// <see cref="UptimeSeconds"/> are null while the server is stopped.
 /// </summary>
 internal sealed record ApiStatus
 {
+    private readonly string? _state;
+
     public bool Running { get; init; }
 
-    /// <summary>Redundant with <see cref="Running"/>, but a string is easier to read in a log.</summary>
-    public string State => Running ? "running" : "stopped";
+    /// <summary>
+    /// Follows <see cref="Running"/> unless set. Basalt sets it, being up for some time before it
+    /// is usable: "starting" and "loading" both count as running.
+    /// </summary>
+    public string State
+    {
+        get => _state ?? (Running ? "running" : "stopped");
+        init => _state = value;
+    }
 
     public int? Pid { get; init; }
 
@@ -59,6 +68,18 @@ internal interface IApiActions
 
     /// <summary>Reports whether Ollama is running without changing it.</summary>
     ApiStatus OllamaStatus();
+
+    /// <summary>
+    /// Starts Basalt if it is stopped, without waiting for its model to load. Throws
+    /// <see cref="InvalidOperationException"/> if the launch fails.
+    /// </summary>
+    ApiStatus StartBasalt();
+
+    /// <summary>Stops Basalt if it is running.</summary>
+    ApiStatus StopBasalt();
+
+    /// <summary>Reports how far Basalt has got without changing it.</summary>
+    ApiStatus BasaltStatus();
 }
 
 /// <summary>A response to write back, already rendered.</summary>
@@ -92,7 +113,14 @@ internal static class ApiRoutes
         "\n" +
         "  GET  /api/ollama/status   is Ollama running?\n" +
         "  POST /api/ollama/start    start Ollama (GET also accepted)\n" +
-        "  POST /api/ollama/stop     stop Ollama (GET also accepted)\n";
+        "  POST /api/ollama/stop     stop Ollama (GET also accepted)\n" +
+        "\n" +
+        "  GET  /api/basalt/status   is Basalt starting, loading or running?\n" +
+        "  POST /api/basalt/start    start Basalt (GET also accepted)\n" +
+        "  POST /api/basalt/stop     stop Basalt (GET also accepted)\n" +
+        "\n" +
+        "Basalt needs the GPU to itself: starting it stops ComfyUI and Ollama, and starting\n" +
+        "either of those stops Basalt.\n";
 
     /// <summary>
     /// Maps a request onto a response. GET is accepted alongside POST on the two state-changing
@@ -152,6 +180,27 @@ internal static class ApiRoutes
         {
             return verb is "POST" or "GET"
                 ? Run(actions.StopOllama)
+                : MethodNotAllowed("POST, GET");
+        }
+
+        if (Matches(path, "/api/basalt/status"))
+        {
+            return verb is "GET" or "HEAD"
+                ? Ok(actions.BasaltStatus())
+                : MethodNotAllowed("GET");
+        }
+
+        if (Matches(path, "/api/basalt/start"))
+        {
+            return verb is "POST" or "GET"
+                ? Run(actions.StartBasalt)
+                : MethodNotAllowed("POST, GET");
+        }
+
+        if (Matches(path, "/api/basalt/stop"))
+        {
+            return verb is "POST" or "GET"
+                ? Run(actions.StopBasalt)
                 : MethodNotAllowed("POST, GET");
         }
 

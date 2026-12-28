@@ -1,5 +1,8 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
@@ -21,6 +24,11 @@ internal sealed partial class MainWindow : Window, IApiActions
     private readonly HookSettings _hooks = HookSettings.Load();
     private readonly ComfyServerManager _server = new();
     private readonly OllamaManager _ollama;
+    private readonly BasaltManager _basalt;
+
+    /// <summary>Serialises engine starts. Never taken on the UI thread.</summary>
+    private readonly object _swap = new();
+
     private GuardClient? _guard;
     private ApiServer? _api;
     private LogWindow? _logWindow;
@@ -41,6 +49,7 @@ internal sealed partial class MainWindow : Window, IApiActions
         RefreshOutboundChecks();
         _server.Hooks = _hooks;
         _ollama = new OllamaManager(() => _config.ResolvedOllamaPath, _server.AppendExternalLog);
+        _basalt = new BasaltManager(_config, _server.AppendExternalLog);
 
         // The guard's own log lines go through the same sink as everything else, so they appear
         // in the Logs window without any further plumbing.
@@ -60,19 +69,8 @@ internal sealed partial class MainWindow : Window, IApiActions
         }
     }
 
-    private void Start_Click(object sender, RoutedEventArgs e)
-    {
-        _stoppedByUserSwitch = false;
-        try
-        {
-            _server.Start(_config);
-        }
-        catch (InvalidOperationException ex)
-        {
-            MessageBox.Show(ex.Message, "Could not start ComfyUI",
-                MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
+    private void Start_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not start ComfyUI", StartComfy);
 
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
@@ -80,48 +78,173 @@ internal sealed partial class MainWindow : Window, IApiActions
         _server.Stop();
     }
 
-    private void Restart_Click(object sender, RoutedEventArgs e)
+    private void Restart_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not restart ComfyUI", RestartComfy);
+
+    /// <summary>
+    /// Ollama and Basalt raise no events we could follow — either may have been started outside the
+    /// tray — so their submenus are brought up to date each time the menu opens. Asking involves a
+    /// loopback request, so it happens off the UI thread and the menu fills in a moment later.
+    /// </summary>
+    private async void ContextMenu_Opened(object sender, RoutedEventArgs e)
     {
-        _stoppedByUserSwitch = false;
+        var (ollama, basalt) = await Task.Run(() => (_ollama.Status(), _basalt.Status())).ConfigureAwait(true);
+
+        OllamaMenu.Header = $"Ollama ({ollama.State})";
+        StartOllamaItem.IsEnabled = !ollama.Running;
+        StopOllamaItem.IsEnabled = ollama.Running;
+
+        BasaltMenu.Header = $"Basalt ({basalt.State})";
+        StartBasaltItem.IsEnabled = !basalt.Running;
+        StopBasaltItem.IsEnabled = basalt.Running;
+        BasaltConsoleItem.IsEnabled = basalt.Running;
+    }
+
+    private void StartOllama_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not start Ollama", StartOllama);
+
+    private void StopOllama_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not stop Ollama", _ollama.Stop);
+
+    private void StartBasalt_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not start Basalt", StartBasalt);
+
+    private void StopBasalt_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not stop Basalt", _basalt.Stop);
+
+    /// <summary>Opens Basalt's own web page, which it serves on the same port as its API.</summary>
+    private void BasaltConsole_Click(object sender, RoutedEventArgs e)
+    {
         try
         {
-            _server.Stop();
-            _server.Start(_config);
+            using var process = Process.Start(
+                new ProcessStartInfo($"http://127.0.0.1:{_config.BasaltPort}/") { UseShellExecute = true });
         }
-        catch (InvalidOperationException ex)
+        catch (Win32Exception ex)
         {
-            MessageBox.Show(ex.Message, "Could not restart ComfyUI",
+            MessageBox.Show(ex.Message, "Could not open the Basalt console",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
     /// <summary>
-    /// Ollama runs independently of the tray and raises no events we could follow, so its two
-    /// items are brought up to date each time the menu opens rather than kept in step.
+    /// Runs an engine change on a worker, since stopping one can take several seconds, and shows a
+    /// failure in a message box.
     /// </summary>
-    private void ContextMenu_Opened(object sender, RoutedEventArgs e)
+    private void RunInBackground(string failureTitle, Func<ApiStatus> action) =>
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (InvalidOperationException ex)
+            {
+                Dispatcher.BeginInvoke(() => MessageBox.Show(
+                    ex.Message, failureTitle, MessageBoxButton.OK, MessageBoxImage.Error));
+            }
+        });
+
+    // Basalt fills the GPU, so it cannot usefully share it: starting Basalt stops ComfyUI and
+    // Ollama, and starting either of those stops Basalt. ComfyUI and Ollama coexist as they always
+    // have. Every start goes through the methods below, which hold _swap so that two starts cannot
+    // interleave. They must be called from a worker, never the UI thread: they wait on the UI
+    // thread to drive ComfyUI, so the UI thread waiting on _swap would deadlock.
+
+    private ApiStatus StartComfy()
     {
-        var running = _ollama.IsRunning;
-        StartOllamaItem.IsEnabled = !running;
-        StopOllamaItem.IsEnabled = running;
+        lock (_swap)
+        {
+            if (!_server.IsRunning)
+            {
+                _basalt.Stop();
+            }
+
+            return LaunchComfy(restart: false);
+        }
     }
 
-    private void StartOllama_Click(object sender, RoutedEventArgs e)
+    private ApiStatus RestartComfy()
     {
-        try
+        lock (_swap)
         {
-            _ollama.Start();
-        }
-        catch (InvalidOperationException ex)
-        {
-            MessageBox.Show(ex.Message, "Could not start Ollama",
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            _basalt.Stop();
+            return LaunchComfy(restart: true);
         }
     }
 
-    /// <summary>Off the UI thread, since waiting for each process to exit can take a few seconds.</summary>
-    private void StopOllama_Click(object sender, RoutedEventArgs e) =>
-        _ = System.Threading.Tasks.Task.Run(_ollama.Stop);
+    private ApiStatus StartOllama()
+    {
+        lock (_swap)
+        {
+            if (!_ollama.IsRunning)
+            {
+                _ollama.EnsureLaunchable();
+                _basalt.Stop();
+            }
+
+            return _ollama.Start();
+        }
+    }
+
+    private ApiStatus StartBasalt()
+    {
+        lock (_swap)
+        {
+            if (!_basalt.IsRunning)
+            {
+                _basalt.EnsureLaunchable();
+                StopComfy();
+                _ollama.Stop();
+            }
+
+            return _basalt.Start();
+        }
+    }
+
+    /// <summary>Launches ComfyUI on the UI thread, where its state lives.</summary>
+    private ApiStatus LaunchComfy(bool restart)
+    {
+        InvalidOperationException? failure = null;
+
+        var status = Dispatcher.Invoke(() =>
+        {
+            if (_server.IsRunning && !restart)
+            {
+                return Snapshot(changed: false);
+            }
+
+            _stoppedByUserSwitch = false;
+            try
+            {
+                _server.Stop();
+                _server.Start(_config);
+            }
+            catch (InvalidOperationException ex)
+            {
+                failure = ex;
+                return Snapshot(changed: false);
+            }
+
+            return Snapshot(changed: true);
+        });
+
+        // Rethrown here rather than left to cross the dispatcher boundary, so callers reliably see
+        // the exception type they turn into a message box or a 500.
+        return failure is null ? status : throw failure;
+    }
+
+    private ApiStatus StopComfy() => Dispatcher.Invoke(() =>
+    {
+        if (!_server.IsRunning)
+        {
+            return Snapshot(changed: false);
+        }
+
+        _stoppedByUserSwitch = false;
+        _server.Stop();
+        return Snapshot(changed: true);
+    });
 
     private void Purge_Click(object sender, RoutedEventArgs e)
     {
@@ -287,17 +410,19 @@ internal sealed partial class MainWindow : Window, IApiActions
         });
     }
 
-    private void TryAutoRestart()
-    {
-        try
+    private void TryAutoRestart() =>
+        _ = Task.Run(() =>
         {
-            _server.Start(_config);
-        }
-        catch (InvalidOperationException)
-        {
-            // Start already logged the reason to the ring buffer; don't pop a modal on return.
-        }
-    }
+            try
+            {
+                StartComfy();
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Logged only; don't pop a modal on return.
+                _server.AppendExternalLog($"[comfy-tray] could not restart ComfyUI: {ex.Message}");
+            }
+        });
 
     /// <summary>
     /// Edits the before-start/after-stop hook commands. The dialog updates <see cref="_hooks"/>
@@ -344,63 +469,27 @@ internal sealed partial class MainWindow : Window, IApiActions
 
     // The REST API drives the same code the menu items do, so an HTTP start is indistinguishable
     // from a click: the icon turns green, the menu items re-enable, and the hooks run. Each call
-    // arrives on an API worker thread and is marshalled onto the UI thread here. That cannot
-    // deadlock — the UI thread never blocks waiting on the API, and ApiServer.Dispose does not
-    // join its workers.
+    // arrives on an API worker thread, and whatever touches ComfyUI is marshalled onto the UI
+    // thread. That cannot deadlock — the UI thread never blocks waiting on the API or on _swap, and
+    // ApiServer.Dispose does not join its workers.
 
-    ApiStatus IApiActions.Start()
-    {
-        InvalidOperationException? failure = null;
+    ApiStatus IApiActions.Start() => StartComfy();
 
-        var status = Dispatcher.Invoke(() =>
-        {
-            if (_server.IsRunning)
-            {
-                return Snapshot(changed: false);
-            }
-
-            _stoppedByUserSwitch = false;
-            try
-            {
-                _server.Start(_config);
-            }
-            catch (InvalidOperationException ex)
-            {
-                // A modal message box, as Start_Click shows, would hang an unattended HTTP caller.
-                failure = ex;
-                return Snapshot(changed: false);
-            }
-
-            return Snapshot(changed: true);
-        });
-
-        // Rethrown here rather than left to cross the dispatcher boundary, so ApiRoutes reliably
-        // sees the exception type it turns into a 500 carrying the message.
-        return failure is null ? status : throw failure;
-    }
-
-    ApiStatus IApiActions.Stop() => Dispatcher.Invoke(() =>
-    {
-        if (!_server.IsRunning)
-        {
-            return Snapshot(changed: false);
-        }
-
-        _stoppedByUserSwitch = false;
-        _server.Stop();
-        return Snapshot(changed: true);
-    });
+    ApiStatus IApiActions.Stop() => StopComfy();
 
     ApiStatus IApiActions.Status() => Dispatcher.Invoke(() => Snapshot(changed: false));
 
-    // Ollama keeps no state on the UI thread — the manager reads the process table and is safe
-    // from any thread — so these run on the API worker without marshalling.
-
-    ApiStatus IApiActions.StartOllama() => _ollama.Start();
+    ApiStatus IApiActions.StartOllama() => StartOllama();
 
     ApiStatus IApiActions.StopOllama() => _ollama.Stop();
 
     ApiStatus IApiActions.OllamaStatus() => _ollama.Status();
+
+    ApiStatus IApiActions.StartBasalt() => StartBasalt();
+
+    ApiStatus IApiActions.StopBasalt() => _basalt.Stop();
+
+    ApiStatus IApiActions.BasaltStatus() => _basalt.Status();
 
     private ApiStatus Snapshot(bool changed) => new()
     {
@@ -421,6 +510,7 @@ internal sealed partial class MainWindow : Window, IApiActions
         var running = state == ComfyState.Running;
         TrayIcon.IconSource = running ? GreenIcon : RedIcon;
         TrayIcon.ToolTipText = running ? "ComfyUI: Running" : "ComfyUI: Stopped";
+        ComfyMenu.Header = running ? "ComfyUI (running)" : "ComfyUI (stopped)";
         StartItem.IsEnabled = !running;
         StopItem.IsEnabled = running;
         RestartItem.IsEnabled = running;
@@ -436,13 +526,18 @@ internal sealed partial class MainWindow : Window, IApiActions
                 "Runs the ComfyUI server headless in the background.\n\n" +
                 $"Config: {ComfyConfig.ConfigPath}\n\n" +
                 (_api is null
-                    ? "REST API: off (set \"apiEnabled\" in the config file to turn it on).\n\n"
+                    ? "REST API: off (set \"ApiEnabled\" in the config file to turn it on).\n\n"
                     : $"REST API: {_api.Url} — /api/status, /api/start, /api/stop, " +
-                      "and the same under /api/ollama/.\n" +
+                      "and the same under /api/ollama/ and /api/basalt/.\n" +
                       "Reaching it from another machine needs an inbound firewall rule, which this " +
                       "per-user install cannot add. From an elevated prompt:\n\n" +
                       "netsh advfirewall firewall add rule name=\"ComfyTray API\" dir=in " +
                       "action=allow program=\"%LocalAppData%\\Programs\\ComfyTray\\ComfyTray.exe\" enable=yes\n\n") +
+                $"Basalt: listens on {_config.BasaltHost}:{_config.BasaltPort} with no API key. Starting it " +
+                "stops ComfyUI and Ollama, and starting either of those stops it. To reach it from " +
+                "another machine, from an elevated prompt:\n\n" +
+                "netsh advfirewall firewall add rule name=\"Basalt API\" dir=in action=allow " +
+                $"protocol=TCP localport={_config.BasaltPort} profile=private remoteip=localsubnet\n\n" +
                 "Firewall enforcement uses the ComfyTray Guard service, which removes its rules " +
                 "when ComfyUI stops. If rules are ever left behind — after a crash, say — clear " +
                 "them from an elevated prompt with:\n\n" +
@@ -462,6 +557,7 @@ internal sealed partial class MainWindow : Window, IApiActions
         _api = null;
 
         _server.Stop();
+        _basalt.Dispose();
 
         // After Stop, which has already ended the session cleanly. This is the backstop for the
         // case where there was no server running but a session somehow survived.

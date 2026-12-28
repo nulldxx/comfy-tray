@@ -116,6 +116,21 @@ internal sealed class ComfyConfig
     public string OllamaPath { get; set; } = @"%LOCALAPPDATA%\Programs\Ollama\ollama app.exe";
 
     /// <summary>
+    /// The folder Basalt was set up in, holding <c>basalt_config.json</c> and the unpacked release
+    /// under <c>app</c>. See <see cref="BasaltLaunch"/>.
+    /// </summary>
+    public string BasaltDirectory { get; set; } = @"%USERPROFILE%\basalt";
+
+    /// <summary>
+    /// Address Basalt binds to, overriding its own settings file. Defaults to all interfaces so
+    /// other machines on the LAN can use it. There is no API key.
+    /// </summary>
+    public string BasaltHost { get; set; } = "0.0.0.0";
+
+    /// <summary>Port Basalt listens on, overriding its own settings file.</summary>
+    public int BasaltPort { get; set; } = 8080;
+
+    /// <summary>
     /// The effective outbound policy, derived from the two flags above. Not persisted — the
     /// flags are the stored state, this is how the rest of the code reads them.
     /// </summary>
@@ -165,6 +180,9 @@ internal sealed class ComfyConfig
         ApiHost = other.ApiHost;
         ApiPort = other.ApiPort;
         OllamaPath = other.OllamaPath;
+        BasaltDirectory = other.BasaltDirectory;
+        BasaltHost = other.BasaltHost;
+        BasaltPort = other.BasaltPort;
         ExtraArguments = other.ExtraArguments;
     }
 
@@ -174,6 +192,8 @@ internal sealed class ComfyConfig
     public string ResolvedPythonPath => Expand(PythonPath);
 
     public string ResolvedOllamaPath => Expand(OllamaPath);
+
+    public string ResolvedBasaltDirectory => Expand(BasaltDirectory);
 
     public string ResolvedMainScript => Expand(MainScript);
 

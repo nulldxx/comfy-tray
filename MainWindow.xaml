@@ -17,22 +17,31 @@
             TrayLeftMouseUp="TrayIcon_LeftClick">
             <tb:TaskbarIcon.ContextMenu>
                 <ContextMenu Opened="ContextMenu_Opened">
-                    <MenuItem x:Name="StartItem" Header="Start ComfyUI" Click="Start_Click"/>
-                    <MenuItem x:Name="StopItem" Header="Stop ComfyUI" Click="Stop_Click" IsEnabled="False"/>
-                    <MenuItem x:Name="RestartItem" Header="Restart ComfyUI" Click="Restart_Click" IsEnabled="False"/>
-                    <Separator/>
-                    <MenuItem x:Name="StartOllamaItem" Header="Start Ollama" Click="StartOllama_Click"/>
-                    <MenuItem x:Name="StopOllamaItem" Header="Stop Ollama" Click="StopOllama_Click"/>
-                    <Separator/>
-                    <MenuItem x:Name="PurgeItem" Header="Purge outputs &amp; history" IsCheckable="True" IsChecked="True" Click="Purge_Click"/>
-                    <MenuItem x:Name="WatchLogonItem" Header="Watch for user logon" IsCheckable="True" Click="WatchLogon_Click"/>
-                    <MenuItem x:Name="OutboundItem" Header="Outbound network" SubmenuOpened="OutboundMenu_Opened">
-                        <MenuItem x:Name="OutboundAllowItem" Header="Allowed" IsCheckable="True" Click="OutboundMode_Click" Tag="None"/>
-                        <MenuItem x:Name="OutboundEnvItem" Header="Blocked (best effort)" IsCheckable="True" Click="OutboundMode_Click" Tag="EnvironmentOnly"/>
-                        <MenuItem x:Name="OutboundFirewallItem" Header="Blocked (firewall enforced)" IsCheckable="True" Click="OutboundMode_Click" Tag="Firewall"/>
+                    <MenuItem x:Name="ComfyMenu" Header="ComfyUI">
+                        <MenuItem x:Name="StartItem" Header="Start" Click="Start_Click"/>
+                        <MenuItem x:Name="StopItem" Header="Stop" Click="Stop_Click" IsEnabled="False"/>
+                        <MenuItem x:Name="RestartItem" Header="Restart" Click="Restart_Click" IsEnabled="False"/>
                         <Separator/>
-                        <MenuItem x:Name="UnlockItem" Header="Allow network for 10 minutes" Click="Unlock_Click" IsEnabled="False"/>
-                        <MenuItem x:Name="GuardStatusItem" Header="Guard: not in use" IsEnabled="False"/>
+                        <MenuItem x:Name="PurgeItem" Header="Purge outputs &amp; history" IsCheckable="True" IsChecked="True" Click="Purge_Click"/>
+                        <MenuItem x:Name="WatchLogonItem" Header="Watch for user logon" IsCheckable="True" Click="WatchLogon_Click"/>
+                        <MenuItem x:Name="OutboundItem" Header="Outbound network" SubmenuOpened="OutboundMenu_Opened">
+                            <MenuItem x:Name="OutboundAllowItem" Header="Allowed" IsCheckable="True" Click="OutboundMode_Click" Tag="None"/>
+                            <MenuItem x:Name="OutboundEnvItem" Header="Blocked (best effort)" IsCheckable="True" Click="OutboundMode_Click" Tag="EnvironmentOnly"/>
+                            <MenuItem x:Name="OutboundFirewallItem" Header="Blocked (firewall enforced)" IsCheckable="True" Click="OutboundMode_Click" Tag="Firewall"/>
+                            <Separator/>
+                            <MenuItem x:Name="UnlockItem" Header="Allow network for 10 minutes" Click="Unlock_Click" IsEnabled="False"/>
+                            <MenuItem x:Name="GuardStatusItem" Header="Guard: not in use" IsEnabled="False"/>
+                        </MenuItem>
+                    </MenuItem>
+                    <MenuItem x:Name="OllamaMenu" Header="Ollama">
+                        <MenuItem x:Name="StartOllamaItem" Header="Start" Click="StartOllama_Click"/>
+                        <MenuItem x:Name="StopOllamaItem" Header="Stop" Click="StopOllama_Click"/>
+                    </MenuItem>
+                    <MenuItem x:Name="BasaltMenu" Header="Basalt">
+                        <MenuItem x:Name="StartBasaltItem" Header="Start" Click="StartBasalt_Click"/>
+                        <MenuItem x:Name="StopBasaltItem" Header="Stop" Click="StopBasalt_Click"/>
+                        <Separator/>
+                        <MenuItem x:Name="BasaltConsoleItem" Header="Open console" Click="BasaltConsole_Click"/>
                     </MenuItem>
                     <Separator/>
                     <MenuItem Header="Configuration..." Click="Configuration_Click"/>

@@ -87,6 +87,49 @@ internal sealed class FakeApiActions : IApiActions
         Changed = changed,
     };
 
+    public bool BasaltRunning { get; set; }
+
+    /// <summary>How far a running Basalt claims to have got.</summary>
+    public string BasaltState { get; set; } = "loading";
+
+    public int BasaltStartCalls { get; private set; }
+
+    public int BasaltStopCalls { get; private set; }
+
+    public InvalidOperationException? BasaltStartFailure { get; set; }
+
+    public ApiStatus StartBasalt()
+    {
+        BasaltStartCalls++;
+        if (BasaltStartFailure != null)
+        {
+            throw BasaltStartFailure;
+        }
+
+        var changed = !BasaltRunning;
+        BasaltRunning = true;
+        return BasaltSnapshot(changed);
+    }
+
+    public ApiStatus StopBasalt()
+    {
+        BasaltStopCalls++;
+        var changed = BasaltRunning;
+        BasaltRunning = false;
+        return BasaltSnapshot(changed);
+    }
+
+    public ApiStatus BasaltStatus() => BasaltSnapshot(changed: false);
+
+    private ApiStatus BasaltSnapshot(bool changed) => new()
+    {
+        Running = BasaltRunning,
+        State = BasaltRunning ? BasaltState : "stopped",
+        Pid = BasaltRunning ? 5555 : null,
+        Port = BasaltRunning ? 8080 : null,
+        Changed = changed,
+    };
+
     private ApiStatus Snapshot(bool changed) => new()
     {
         Running = Running,

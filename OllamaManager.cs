@@ -56,6 +56,25 @@ internal sealed class OllamaManager
         }
     }
 
+    /// <summary>
+    /// Checks that there is something to launch, so a caller can find out before it stops
+    /// anything else to make room.
+    /// </summary>
+    /// <returns>The path to the app.</returns>
+    /// <exception cref="InvalidOperationException">The app is missing.</exception>
+    public string EnsureLaunchable()
+    {
+        var path = _appPath();
+        if (File.Exists(path))
+        {
+            return path;
+        }
+
+        var missing = $"Ollama was not found at {path}. Set \"OllamaPath\" in {ComfyConfig.ConfigPath}.";
+        _log("[comfy-tray] " + missing);
+        throw new InvalidOperationException(missing);
+    }
+
     /// <summary>Launches the Ollama tray app unless Ollama is already running.</summary>
     /// <exception cref="InvalidOperationException">The app is missing or would not launch.</exception>
     public ApiStatus Start()
@@ -67,13 +86,7 @@ internal sealed class OllamaManager
                 return Snapshot(changed: false);
             }
 
-            var path = _appPath();
-            if (!File.Exists(path))
-            {
-                var missing = $"Ollama was not found at {path}. Set \"ollamaPath\" in {ComfyConfig.ConfigPath}.";
-                _log("[comfy-tray] " + missing);
-                throw new InvalidOperationException(missing);
-            }
+            var path = EnsureLaunchable();
 
             try
             {

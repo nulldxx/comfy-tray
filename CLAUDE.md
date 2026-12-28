@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A Windows system tray application built with .NET 10 / WPF using the [H.NotifyIcon.Wpf](https://github.com/HardcodetNet/H.NotifyIcon) library. It runs a **ComfyUI server** headless in the background. The tray icon is **red when stopped (the default) and green when running**. The context menu can Start/Stop ComfyUI, Start/Stop Ollama (`OllamaManager.cs`, launching `ollamaPath`, default `%LOCALAPPDATA%\Programs\Ollama\ollama app.exe`), open the **Configuration** dialog, open a live **Logs** window, show About, and Exit. There is no visible main window, and the ComfyUI server is launched with no console window. It includes a WiX v3 MSI installer (per-user: installs to `%LocalAppData%\Programs\ComfyTray`, no elevation, registers auto-start via `HKCU\...\Run`) and a GitHub Actions release pipeline. It also serves a small **REST API** so ComfyUI can be started, stopped and queried without the tray menu.
+A Windows system tray application built with .NET 10 / WPF using the [H.NotifyIcon.Wpf](https://github.com/HardcodetNet/H.NotifyIcon) library. It runs a **ComfyUI server** headless in the background. The tray icon is **red when stopped (the default) and green when running**. The context menu has a submenu per engine: ComfyUI, Ollama (`OllamaManager.cs`, launching `OllamaPath`, default `%LOCALAPPDATA%\Programs\Ollama\ollama app.exe`) and Basalt (see below). It can also open the **Configuration** dialog, open a live **Logs** window, show About, and Exit. There is no visible main window, and the ComfyUI server is launched with no console window. It includes a WiX v3 MSI installer (per-user: installs to `%LocalAppData%\Programs\ComfyTray`, no elevation, registers auto-start via `HKCU\...\Run`) and a GitHub Actions release pipeline. It also serves a small **REST API** so ComfyUI can be started, stopped and queried without the tray menu.
 
 ## Build & Test Commands
 
@@ -32,9 +32,17 @@ dotnet publish ComfyTray.csproj -c Release -o bin/Release/net10.0-windows/publis
 - **ComfyTrayGuard.Installer** (`ComfyTrayGuard.Installer/`) - WiX v3 MSI for the guard service. Per-machine, elevated.
 - **ComfyTray.Bundle** (`ComfyTray.Bundle/`) - WiX Burn bundle chaining both MSIs into `ComfyTrayBundle.exe`. The guard is optional (`ComfyTraySetup.exe InstallGuard=0`).
 
+## Basalt
+
+[Basalt](https://github.com/jesdga95/basalt) is a console-only LLM server. `BasaltManager.cs` owns the process; `BasaltLaunch.cs` holds the portable, tested parts (finding the exe, arguments, reading `/health`). It runs the newest `app\basalt-v*-windows-x64\bin\basalt.exe` under `BasaltDirectory` (default `%USERPROFILE%\basalt`) with that folder's `basalt_config.json`, always passing `--host`/`--port` from `BasaltHost`/`BasaltPort` (default `0.0.0.0:8080`), because Basalt otherwise listens on loopback only. There is no API key, by choice.
+
+- **GPU swap**: starting Basalt stops ComfyUI and Ollama; starting either of those stops Basalt. Every start goes through the `_swap`-guarded methods in `MainWindow.xaml.cs`, which must never run on the UI thread.
+- Unlike Ollama, a Basalt the tray started stops when the tray exits (kill-on-close job object).
+- HTTP 200 from `/health` does not mean ready; `loaded` does.
+
 ## REST API
 
-`ApiRoutes.cs` holds the routing table; `ApiServer.cs` is the transport. On by default, bound to `0.0.0.0:8765`; `apiEnabled`, `apiHost` and `apiPort` in `%APPDATA%\ComfyTray\config.json` change that. There is **no authentication** — it is meant for a trusted home network.
+`ApiRoutes.cs` holds the routing table; `ApiServer.cs` is the transport. On by default, bound to `0.0.0.0:8765`; `ApiEnabled`, `ApiHost` and `ApiPort` in `%APPDATA%\ComfyTray\config.json` change that. There is **no authentication** — it is meant for a trusted home network.
 
 | Route | Methods | Returns |
 |---|---|---|
@@ -42,6 +50,7 @@ dotnet publish ComfyTray.csproj -c Release -o bin/Release/net10.0-windows/publis
 | `/api/start` | POST, GET | the same payload; `changed` says whether this call started it |
 | `/api/stop` | POST, GET | the same payload |
 | `/api/ollama/status`, `/api/ollama/start`, `/api/ollama/stop` | as above | the same payload for Ollama (`port` is always null) |
+| `/api/basalt/status`, `/api/basalt/start`, `/api/basalt/stop` | as above | the same payload for Basalt; `state` can also be `starting` or `loading`, both with `running: true`. Start returns before the model has loaded |
 | `/` | GET | plain-text endpoint listing |
 
 Start and stop are idempotent (`200` with `changed: false`, not an error). A launch failure is a `500` carrying the reason. The transport is hand-rolled over `TcpListener` rather than `HttpListener` because http.sys refuses a non-loopback prefix without an admin URL ACL, which a per-user install cannot create. Reaching the API from another machine needs an inbound firewall rule, which the per-user MSI also cannot add; the About box gives the `netsh` command.
