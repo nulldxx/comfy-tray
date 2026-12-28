@@ -65,9 +65,10 @@ internal sealed class ComfyConfig
     public bool PurgeOutputsAndHistory { get; set; } = true;
 
     /// <summary>
-    /// When true, ComfyUI is stopped when another user takes over the physical console
-    /// (fast user switching / another logon), and restarted when this session returns —
-    /// only if it was running at the time. Default off. Toggled from the tray menu.
+    /// When true, ComfyUI, Ollama and Basalt are stopped when another user takes over the
+    /// physical console (fast user switching / another logon), to free the GPU for them.
+    /// Whichever were running start again when this session returns. Default off. Toggled
+    /// from the tray menu.
     /// </summary>
     public bool WatchForUserLogon { get; set; }
 

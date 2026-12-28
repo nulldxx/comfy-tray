@@ -23,7 +23,6 @@
                         <MenuItem x:Name="RestartItem" Header="Restart" Click="Restart_Click" IsEnabled="False"/>
                         <Separator/>
                         <MenuItem x:Name="PurgeItem" Header="Purge outputs &amp; history" IsCheckable="True" IsChecked="True" Click="Purge_Click"/>
-                        <MenuItem x:Name="WatchLogonItem" Header="Watch for user logon" IsCheckable="True" Click="WatchLogon_Click"/>
                         <MenuItem x:Name="OutboundItem" Header="Outbound network" SubmenuOpened="OutboundMenu_Opened">
                             <MenuItem x:Name="OutboundAllowItem" Header="Allowed" IsCheckable="True" Click="OutboundMode_Click" Tag="None"/>
                             <MenuItem x:Name="OutboundEnvItem" Header="Blocked (best effort)" IsCheckable="True" Click="OutboundMode_Click" Tag="EnvironmentOnly"/>
@@ -46,6 +45,8 @@
                         <MenuItem x:Name="BasaltConsoleItem" Header="Open console" Click="BasaltConsole_Click"/>
                     </MenuItem>
                     <Separator/>
+                    <MenuItem x:Name="WatchLogonItem" Header="Watch for user logon" IsCheckable="True" Click="WatchLogon_Click"
+                              ToolTip="Stops ComfyUI, Ollama and Basalt while another user is using this PC"/>
                     <MenuItem Header="Configuration..." Click="Configuration_Click"/>
                     <MenuItem Header="Logs" Click="Logs_Click"/>
                     <Separator/>

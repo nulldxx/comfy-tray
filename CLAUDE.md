@@ -41,6 +41,10 @@ dotnet publish ComfyTray.csproj -c Release -o bin/Release/net10.0-windows/publis
 - **Idle unload**: `BasaltIdleUnloadMinutes` (default 5, 0 = never) becomes `--idle-unload`. Basalt then frees the GPU but keeps listening, and reloads on the next request. It still counts as running, because a request could reload it at any moment, so the GPU swap must still stop it.
 - HTTP 200 from `/health` does not mean ready; `loaded` does. Neither `loaded` nor `loading` means idle.
 
+## Watch for user logon
+
+`WatchForUserLogon` (default off) frees the GPU when another user takes the physical console: every running engine is stopped, and the same ones start again when this session returns. `SessionYield.cs` remembers which. A start or stop asked for in the meantime wins, so user-requested stops go through `StopByRequest`, not straight to a manager.
+
 ## REST API
 
 `ApiRoutes.cs` holds the routing table; `ApiServer.cs` is the transport. On by default, bound to `0.0.0.0:8765`; `ApiEnabled`, `ApiHost` and `ApiPort` in `%APPDATA%\ComfyTray\config.json` change that. There is **no authentication** — it is meant for a trusted home network.

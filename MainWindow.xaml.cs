@@ -33,11 +33,11 @@ internal sealed partial class MainWindow : Window, IApiActions
     private ApiServer? _api;
     private LogWindow? _logWindow;
 
-    /// <summary>
-    /// True when the watch stopped ComfyUI because another user took the console, so it
-    /// should be restarted when this session reconnects. Only touched on the UI thread.
-    /// </summary>
-    private bool _stoppedByUserSwitch;
+    /// <summary>What the logon watch stopped, and so should start again when this session returns.</summary>
+    private readonly SessionYield _yield = new();
+
+    /// <summary>True while another session holds the physical console.</summary>
+    private volatile bool _away;
 
     public MainWindow()
     {
@@ -72,11 +72,8 @@ internal sealed partial class MainWindow : Window, IApiActions
     private void Start_Click(object sender, RoutedEventArgs e) =>
         RunInBackground("Could not start ComfyUI", StartComfy);
 
-    private void Stop_Click(object sender, RoutedEventArgs e)
-    {
-        _stoppedByUserSwitch = false;
-        _server.Stop();
-    }
+    private void Stop_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not stop ComfyUI", () => StopByRequest(Engines.Comfy, StopComfy));
 
     private void Restart_Click(object sender, RoutedEventArgs e) =>
         RunInBackground("Could not restart ComfyUI", RestartComfy);
@@ -106,7 +103,7 @@ internal sealed partial class MainWindow : Window, IApiActions
         RunInBackground("Could not start Ollama", StartOllama);
 
     private void StopOllama_Click(object sender, RoutedEventArgs e) =>
-        RunInBackground("Could not stop Ollama", _ollama.Stop);
+        RunInBackground("Could not stop Ollama", () => StopByRequest(Engines.Ollama, _ollama.Stop));
 
     private void RestartOllama_Click(object sender, RoutedEventArgs e) =>
         RunInBackground("Could not restart Ollama", RestartOllama);
@@ -115,7 +112,7 @@ internal sealed partial class MainWindow : Window, IApiActions
         RunInBackground("Could not start Basalt", StartBasalt);
 
     private void StopBasalt_Click(object sender, RoutedEventArgs e) =>
-        RunInBackground("Could not stop Basalt", _basalt.Stop);
+        RunInBackground("Could not stop Basalt", () => StopByRequest(Engines.Basalt, _basalt.Stop));
 
     private void RestartBasalt_Click(object sender, RoutedEventArgs e) =>
         RunInBackground("Could not restart Basalt", RestartBasalt);
@@ -168,7 +165,9 @@ internal sealed partial class MainWindow : Window, IApiActions
                 _basalt.Stop();
             }
 
-            return LaunchComfy(restart: false);
+            var status = LaunchComfy(restart: false);
+            _yield.Started(Engines.Comfy);
+            return status;
         }
     }
 
@@ -177,7 +176,9 @@ internal sealed partial class MainWindow : Window, IApiActions
         lock (_swap)
         {
             _basalt.Stop();
-            return LaunchComfy(restart: true);
+            var status = LaunchComfy(restart: true);
+            _yield.Started(Engines.Comfy);
+            return status;
         }
     }
 
@@ -191,7 +192,9 @@ internal sealed partial class MainWindow : Window, IApiActions
                 _basalt.Stop();
             }
 
-            return _ollama.Start();
+            var status = _ollama.Start();
+            _yield.Started(Engines.Ollama);
+            return status;
         }
     }
 
@@ -216,7 +219,9 @@ internal sealed partial class MainWindow : Window, IApiActions
                 _ollama.Stop();
             }
 
-            return _basalt.Start();
+            var status = _basalt.Start();
+            _yield.Started(Engines.Basalt);
+            return status;
         }
     }
 
@@ -251,7 +256,6 @@ internal sealed partial class MainWindow : Window, IApiActions
                 return Snapshot(changed: false);
             }
 
-            _stoppedByUserSwitch = false;
             try
             {
                 _server.Stop();
@@ -278,10 +282,23 @@ internal sealed partial class MainWindow : Window, IApiActions
             return Snapshot(changed: false);
         }
 
-        _stoppedByUserSwitch = false;
         _server.Stop();
         return Snapshot(changed: true);
     });
+
+    /// <summary>
+    /// Stops an engine because someone asked for it, as opposed to making room on the GPU, so it
+    /// stays stopped even if the logon watch had meant to bring it back.
+    /// </summary>
+    private ApiStatus StopByRequest(Engines engine, Func<ApiStatus> stop)
+    {
+        lock (_swap)
+        {
+            var status = stop();
+            _yield.Stopped(engine);
+            return status;
+        }
+    }
 
     private void Purge_Click(object sender, RoutedEventArgs e)
     {
@@ -402,64 +419,89 @@ internal sealed partial class MainWindow : Window, IApiActions
         _config.TrySave(out _);
         if (!enabled)
         {
-            // Don't let a reconnect later resurrect a server the watch is no longer minding.
-            _stoppedByUserSwitch = false;
+            // Don't let a reconnect later resurrect engines the watch is no longer minding.
+            _yield.Clear();
         }
     }
 
     /// <summary>
-    /// Yields the machine to whoever takes the physical console. Fired on the SystemEvents
-    /// hidden-window thread, so marshal to the UI thread before touching state or the server.
+    /// Yields the GPU to whoever takes the physical console, and takes it back afterwards. Fired on
+    /// the SystemEvents hidden-window thread; stopping an engine can take seconds, so a worker does it.
     /// </summary>
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
-        var reason = e.Reason;
-        Dispatcher.BeginInvoke(() =>
+        switch (e.Reason)
+        {
+            case SessionSwitchReason.ConsoleDisconnect:
+                _away = true;
+                break;
+
+            case SessionSwitchReason.ConsoleConnect:
+                _away = false;
+                break;
+
+            default:
+                return;
+        }
+
+        _ = Task.Run(FollowSession);
+    }
+
+    /// <summary>
+    /// Brings the engines into line with who has the console. It goes by where things stand once it
+    /// holds the lock, not by the event that queued it, so switching away and straight back cannot
+    /// leave the engines in the wrong state whichever worker runs last.
+    /// </summary>
+    private void FollowSession()
+    {
+        lock (_swap)
         {
             if (!_config.WatchForUserLogon)
             {
                 return;
             }
 
-            switch (reason)
+            if (_away)
             {
-                case SessionSwitchReason.ConsoleDisconnect:
-                    if (_server.IsRunning)
-                    {
-                        _stoppedByUserSwitch = true;
-                        _server.Stop();
-                    }
-
-                    break;
-
-                case SessionSwitchReason.ConsoleConnect:
-                    if (_stoppedByUserSwitch)
-                    {
-                        _stoppedByUserSwitch = false;
-                        TryAutoRestart();
-                    }
-
-                    break;
-
-                default:
-                    break;
+                YieldEngine(Engines.Comfy, StopComfy);
+                YieldEngine(Engines.Ollama, _ollama.Stop);
+                YieldEngine(Engines.Basalt, _basalt.Stop);
+                return;
             }
-        });
+
+            var engines = _yield.Take();
+            ResumeEngine(engines, Engines.Comfy, StartComfy);
+            ResumeEngine(engines, Engines.Ollama, StartOllama);
+            ResumeEngine(engines, Engines.Basalt, StartBasalt);
+        }
     }
 
-    private void TryAutoRestart() =>
-        _ = Task.Run(() =>
+    private void YieldEngine(Engines engine, Func<ApiStatus> stop)
+    {
+        if (stop().Changed)
         {
-            try
-            {
-                StartComfy();
-            }
-            catch (InvalidOperationException ex)
-            {
-                // Logged only; don't pop a modal on return.
-                _server.AppendExternalLog($"[comfy-tray] could not restart ComfyUI: {ex.Message}");
-            }
-        });
+            _yield.Yielded(engine);
+            _server.AppendExternalLog($"[comfy-tray] stopped {engine}: another user has the console.");
+        }
+    }
+
+    private void ResumeEngine(Engines yielded, Engines engine, Func<ApiStatus> start)
+    {
+        if (!yielded.HasFlag(engine))
+        {
+            return;
+        }
+
+        try
+        {
+            start();
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Logged only; don't pop a modal on return.
+            _server.AppendExternalLog($"[comfy-tray] could not restart {engine}: {ex.Message}");
+        }
+    }
 
     /// <summary>
     /// Edits the before-start/after-stop hook commands. The dialog updates <see cref="_hooks"/>
@@ -512,19 +554,19 @@ internal sealed partial class MainWindow : Window, IApiActions
 
     ApiStatus IApiActions.Start() => StartComfy();
 
-    ApiStatus IApiActions.Stop() => StopComfy();
+    ApiStatus IApiActions.Stop() => StopByRequest(Engines.Comfy, StopComfy);
 
     ApiStatus IApiActions.Status() => Dispatcher.Invoke(() => Snapshot(changed: false));
 
     ApiStatus IApiActions.StartOllama() => StartOllama();
 
-    ApiStatus IApiActions.StopOllama() => _ollama.Stop();
+    ApiStatus IApiActions.StopOllama() => StopByRequest(Engines.Ollama, _ollama.Stop);
 
     ApiStatus IApiActions.OllamaStatus() => _ollama.Status();
 
     ApiStatus IApiActions.StartBasalt() => StartBasalt();
 
-    ApiStatus IApiActions.StopBasalt() => _basalt.Stop();
+    ApiStatus IApiActions.StopBasalt() => StopByRequest(Engines.Basalt, _basalt.Stop);
 
     ApiStatus IApiActions.BasaltStatus() => _basalt.Status();
 
