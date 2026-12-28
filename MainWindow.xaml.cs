@@ -93,10 +93,12 @@ internal sealed partial class MainWindow : Window, IApiActions
         OllamaMenu.Header = $"Ollama ({ollama.State})";
         StartOllamaItem.IsEnabled = !ollama.Running;
         StopOllamaItem.IsEnabled = ollama.Running;
+        RestartOllamaItem.IsEnabled = ollama.Running;
 
         BasaltMenu.Header = $"Basalt ({basalt.State})";
         StartBasaltItem.IsEnabled = !basalt.Running;
         StopBasaltItem.IsEnabled = basalt.Running;
+        RestartBasaltItem.IsEnabled = basalt.Running;
         BasaltConsoleItem.IsEnabled = basalt.Running;
     }
 
@@ -106,11 +108,17 @@ internal sealed partial class MainWindow : Window, IApiActions
     private void StopOllama_Click(object sender, RoutedEventArgs e) =>
         RunInBackground("Could not stop Ollama", _ollama.Stop);
 
+    private void RestartOllama_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not restart Ollama", RestartOllama);
+
     private void StartBasalt_Click(object sender, RoutedEventArgs e) =>
         RunInBackground("Could not start Basalt", StartBasalt);
 
     private void StopBasalt_Click(object sender, RoutedEventArgs e) =>
         RunInBackground("Could not stop Basalt", _basalt.Stop);
+
+    private void RestartBasalt_Click(object sender, RoutedEventArgs e) =>
+        RunInBackground("Could not restart Basalt", RestartBasalt);
 
     /// <summary>Opens Basalt's own web page, which it serves on the same port as its API.</summary>
     private void BasaltConsole_Click(object sender, RoutedEventArgs e)
@@ -187,6 +195,16 @@ internal sealed partial class MainWindow : Window, IApiActions
         }
     }
 
+    private ApiStatus RestartOllama()
+    {
+        lock (_swap)
+        {
+            _ollama.EnsureLaunchable();
+            _ollama.Stop();
+            return RequireRestarted("Ollama", StartOllama());
+        }
+    }
+
     private ApiStatus StartBasalt()
     {
         lock (_swap)
@@ -201,6 +219,25 @@ internal sealed partial class MainWindow : Window, IApiActions
             return _basalt.Start();
         }
     }
+
+    private ApiStatus RestartBasalt()
+    {
+        lock (_swap)
+        {
+            _basalt.EnsureLaunchable();
+            _basalt.Stop();
+            return RequireRestarted("Basalt", StartBasalt());
+        }
+    }
+
+    /// <summary>
+    /// A start that changed nothing means the old copy survived being stopped, which would
+    /// otherwise look like a restart that worked.
+    /// </summary>
+    private static ApiStatus RequireRestarted(string engine, ApiStatus status) =>
+        status.Changed
+            ? status
+            : throw new InvalidOperationException($"{engine} could not be stopped, so it was not restarted. See Logs.");
 
     /// <summary>Launches ComfyUI on the UI thread, where its state lives.</summary>
     private ApiStatus LaunchComfy(bool restart)
