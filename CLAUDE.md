@@ -38,7 +38,8 @@ dotnet publish ComfyTray.csproj -c Release -o bin/Release/net10.0-windows/publis
 
 - **GPU swap**: starting Basalt stops ComfyUI and Ollama; starting either of those stops Basalt. Every start goes through the `_swap`-guarded methods in `MainWindow.xaml.cs`, which must never run on the UI thread.
 - Unlike Ollama, a Basalt the tray started stops when the tray exits (kill-on-close job object).
-- HTTP 200 from `/health` does not mean ready; `loaded` does.
+- **Idle unload**: `BasaltIdleUnloadMinutes` (default 5, 0 = never) becomes `--idle-unload`. Basalt then frees the GPU but keeps listening, and reloads on the next request. It still counts as running, because a request could reload it at any moment, so the GPU swap must still stop it.
+- HTTP 200 from `/health` does not mean ready; `loaded` does. Neither `loaded` nor `loading` means idle.
 
 ## REST API
 
@@ -50,7 +51,7 @@ dotnet publish ComfyTray.csproj -c Release -o bin/Release/net10.0-windows/publis
 | `/api/start` | POST, GET | the same payload; `changed` says whether this call started it |
 | `/api/stop` | POST, GET | the same payload |
 | `/api/ollama/status`, `/api/ollama/start`, `/api/ollama/stop` | as above | the same payload for Ollama (`port` is always null) |
-| `/api/basalt/status`, `/api/basalt/start`, `/api/basalt/stop` | as above | the same payload for Basalt; `state` can also be `starting` or `loading`, both with `running: true`. Start returns before the model has loaded |
+| `/api/basalt/status`, `/api/basalt/start`, `/api/basalt/stop` | as above | the same payload for Basalt; `state` can also be `starting`, `loading` or `idle` (model unloaded, reloads on request), all with `running: true`. Start returns before the model has loaded |
 | `/` | GET | plain-text endpoint listing |
 
 Start and stop are idempotent (`200` with `changed: false`, not an error). A launch failure is a `500` carrying the reason. The transport is hand-rolled over `TcpListener` rather than `HttpListener` because http.sys refuses a non-loopback prefix without an admin URL ACL, which a per-user install cannot create. Reaching the API from another machine needs an inbound firewall rule, which the per-user MSI also cannot add; the About box gives the `netsh` command.

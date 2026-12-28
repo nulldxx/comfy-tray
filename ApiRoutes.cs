@@ -15,8 +15,8 @@ internal sealed record ApiStatus
     public bool Running { get; init; }
 
     /// <summary>
-    /// Follows <see cref="Running"/> unless set. Basalt sets it, being up for some time before it
-    /// is usable: "starting" and "loading" both count as running.
+    /// Follows <see cref="Running"/> unless set. Basalt sets it, being up without always
+    /// having its model loaded: "starting", "loading" and "idle" all count as running.
     /// </summary>
     public string State
     {
@@ -115,12 +115,13 @@ internal static class ApiRoutes
         "  POST /api/ollama/start    start Ollama (GET also accepted)\n" +
         "  POST /api/ollama/stop     stop Ollama (GET also accepted)\n" +
         "\n" +
-        "  GET  /api/basalt/status   is Basalt starting, loading or running?\n" +
+        "  GET  /api/basalt/status   is Basalt starting, loading, running or idle?\n" +
         "  POST /api/basalt/start    start Basalt (GET also accepted)\n" +
         "  POST /api/basalt/stop     stop Basalt (GET also accepted)\n" +
         "\n" +
         "Basalt needs the GPU to itself: starting it stops ComfyUI and Ollama, and starting\n" +
-        "either of those stops Basalt.\n";
+        "either of those stops Basalt. When idle its model is unloaded, and the next request\n" +
+        "to Basalt loads it again.\n";
 
     /// <summary>
     /// Maps a request onto a response. GET is accepted alongside POST on the two state-changing

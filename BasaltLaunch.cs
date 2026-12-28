@@ -13,6 +13,9 @@ internal enum BasaltState
     Starting,
     Loading,
     Running,
+
+    /// <summary>Listening, with its model unloaded until the next request.</summary>
+    Idle,
 }
 
 /// <summary>
@@ -76,17 +79,34 @@ internal static class BasaltLaunch
     /// The arguments to serve with. The address is always passed: Basalt listens on loopback
     /// unless told otherwise, and its command line takes precedence over its settings file.
     /// </summary>
-    public static IReadOnlyList<string> BuildArguments(string directory, string host, int port) =>
-    [
-        "serve",
-        "--config", ConfigFile(directory),
-        "--host", host,
-        "--port", port.ToString(CultureInfo.InvariantCulture),
-    ];
+    /// <param name="directory">The folder Basalt was set up in.</param>
+    /// <param name="host">Address to listen on.</param>
+    /// <param name="port">Port to listen on.</param>
+    /// <param name="idleUnloadMinutes">Unload the model after this long unused; zero or less never does.</param>
+    public static IReadOnlyList<string> BuildArguments(
+        string directory, string host, int port, int idleUnloadMinutes)
+    {
+        List<string> args =
+        [
+            "serve",
+            "--config", ConfigFile(directory),
+            "--host", host,
+            "--port", port.ToString(CultureInfo.InvariantCulture),
+        ];
+
+        if (idleUnloadMinutes > 0)
+        {
+            args.Add("--idle-unload");
+            args.Add((idleUnloadMinutes * 60L).ToString(CultureInfo.InvariantCulture));
+        }
+
+        return args;
+    }
 
     /// <summary>
     /// Interprets a <c>/health</c> reply. A 200 alone does not mean ready — the server answers
-    /// while the model is still loading — so <c>loaded</c> decides.
+    /// while the model is still loading, and after it has been unloaded for being idle — so
+    /// <c>loaded</c> and <c>loading</c> decide.
     /// </summary>
     /// <returns>The state, or null when the reply did not come from Basalt.</returns>
     public static BasaltState? ParseHealth(int statusCode, string body)
@@ -106,9 +126,9 @@ internal static class BasaltLaunch
             return statusCode switch
             {
                 503 => BasaltState.Starting,
-                200 => root.TryGetProperty("loaded", out var loaded) && loaded.ValueKind == JsonValueKind.True
-                    ? BasaltState.Running
-                    : BasaltState.Loading,
+                200 when IsTrue(root, "loaded") => BasaltState.Running,
+                200 when IsTrue(root, "loading") => BasaltState.Loading,
+                200 => BasaltState.Idle,
                 _ => null,
             };
         }
@@ -118,12 +138,16 @@ internal static class BasaltLaunch
         }
     }
 
+    private static bool IsTrue(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+
     /// <summary>The state as the REST API and the tray menu spell it.</summary>
     public static string Describe(BasaltState state) => state switch
     {
         BasaltState.Starting => "starting",
         BasaltState.Loading => "loading",
         BasaltState.Running => "running",
+        BasaltState.Idle => "idle",
         _ => "stopped",
     };
 }

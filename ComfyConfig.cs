@@ -131,6 +131,12 @@ internal sealed class ComfyConfig
     public int BasaltPort { get; set; } = 8080;
 
     /// <summary>
+    /// Minutes without a request after which Basalt unloads its model, freeing the GPU. It keeps
+    /// listening, and reloads on the next request. Zero keeps the model loaded.
+    /// </summary>
+    public int BasaltIdleUnloadMinutes { get; set; } = 5;
+
+    /// <summary>
     /// The effective outbound policy, derived from the two flags above. Not persisted — the
     /// flags are the stored state, this is how the rest of the code reads them.
     /// </summary>
@@ -183,6 +189,7 @@ internal sealed class ComfyConfig
         BasaltDirectory = other.BasaltDirectory;
         BasaltHost = other.BasaltHost;
         BasaltPort = other.BasaltPort;
+        BasaltIdleUnloadMinutes = other.BasaltIdleUnloadMinutes;
         ExtraArguments = other.ExtraArguments;
     }
 

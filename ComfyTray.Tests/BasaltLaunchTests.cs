@@ -70,17 +70,25 @@ public sealed class BasaltLaunchTests : IDisposable
     {
         var config = new ComfyConfig();
 
-        var args = BasaltLaunch.BuildArguments("dir", config.BasaltHost, config.BasaltPort);
+        var args = BasaltLaunch.BuildArguments("dir", config.BasaltHost, config.BasaltPort, config.BasaltIdleUnloadMinutes);
 
         Assert.Equal(
-            ["serve", "--config", Path.Combine("dir", "basalt_config.json"), "--host", "0.0.0.0", "--port", "8080"],
+            ["serve", "--config", Path.Combine("dir", "basalt_config.json"), "--host", "0.0.0.0", "--port", "8080",
+                "--idle-unload", "300"],
             args);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void BuildArguments_KeepsTheModelLoadedWhenIdleUnloadIsOff(int minutes) =>
+        Assert.DoesNotContain("--idle-unload", BasaltLaunch.BuildArguments("dir", "0.0.0.0", 8080, minutes));
 
     [Theory]
     [InlineData(503, """{"status":"starting","service":"basalt"}""", "starting")]
     [InlineData(200, """{"status":"ok","service":"basalt","loaded":false,"loading":true,"percent":null}""", "loading")]
     [InlineData(200, """{"status":"ok","service":"basalt","loaded":true,"loading":false}""", "running")]
+    [InlineData(200, """{"status":"ok","service":"basalt","loaded":false,"loading":false}""", "idle")]
     [InlineData(200, """{"loaded":true}""", null)]
     [InlineData(500, """{"service":"basalt"}""", null)]
     [InlineData(200, "[]", null)]

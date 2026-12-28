@@ -151,7 +151,8 @@ internal sealed class BasaltManager : IDisposable
             StandardErrorEncoding = Encoding.UTF8,
         };
 
-        foreach (var argument in BasaltLaunch.BuildArguments(directory, _config.BasaltHost, port))
+        foreach (var argument in BasaltLaunch.BuildArguments(
+            directory, _config.BasaltHost, port, _config.BasaltIdleUnloadMinutes))
         {
             psi.ArgumentList.Add(argument);
         }
